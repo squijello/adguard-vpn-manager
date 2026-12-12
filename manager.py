@@ -41,7 +41,6 @@ class Window(Gtk.ApplicationWindow):
         # Fit the visible page, even after a hidden refresh. Do not combine
         # content sizing with the expander's relative window resize requests.
         self.set_resizable(False)
-        self.set_size_request(352,-1)
         self.set_border_width(20)
         self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
@@ -96,7 +95,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 4')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 5')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -114,6 +113,9 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
         # Realize the contents without mapping a window at graphical login.
         self.panel.show_all()
+        # Reserve the Settings controls' width even while they are collapsed.
+        # The 20 px window borders bring the usual width to 352 logical pixels.
+        self.stack.set_size_request(max(312,box.get_preferred_width()[1]),-1)
         if smoke:
             GLib.idle_add(self.smoke,app)
         elif prefs:
@@ -258,7 +260,12 @@ class Window(Gtk.ApplicationWindow):
     def check_layout(self,app,step):
         # Wait for actual GTK allocations between changes, including tray restore.
         try:
-            height=self.get_size()[1]
+            width,height=self.get_size()
+            if step==0:
+                assert self.panel.get_allocated_width()>=312, self.panel.get_allocated_width()
+                self.compact_width=width
+            elif self.get_visible():
+                assert width==self.compact_width, (step,width,self.compact_width)
             if step==0:
                 self.compact_height=height
                 self.settings.set_expanded(True)
@@ -281,7 +288,7 @@ class Window(Gtk.ApplicationWindow):
                 assert not self.settings.get_expanded()
                 assert height==self.compact_height, (height,self.compact_height)
                 assert not self.smoke_actions
-                print('Compact height restored after expansion, background update and tray reopen',height)
+                print('Stable width and compact height after Settings, background refresh and tray reopen',width,height)
                 self.close()
                 GLib.timeout_add(200,self.check_reopen,app,2)
                 return False
