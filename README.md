@@ -11,7 +11,7 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta6_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta7_all.deb
 
 ## First launch
 
@@ -21,6 +21,8 @@ Run from the source directory.
 4. Choose **Connect**. Confirm the city, tunnel and kill switch. Direct internet is available during setup. Enabling **Connect at login** is optional. Automatic startup can prompt unless you enable the optional permission below.
 
 ### Moving from a previous installation
+
+If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. Beta 7 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
 
 - Manager upgrades keep saved city and guard preferences, autostart, enrollment and the manager profile. If an older manager has an autostart entry but no preferences file, its original Toronto default is retained.
 - First-run setup recognizes the per-user `adguard-vpn-login.service` file. Check the box and continue to disable that login job. Quit from the tray to leave it enabled. The manager never runs or deletes your old scripts. It leaves sudo rules and old account data alone. Review those separately after migration.

@@ -15,7 +15,9 @@ import sys
 import time
 
 ROOT = Path('/var/lib/avm')
-CLI = '/usr/local/bin/adguardvpn-cli'
+if __name__ == '__main__':
+    sys.path.insert(0, '/usr/lib/avm')
+from cli_trust import CLI, trusted_path, check_cli, secure_cli
 TABLE = 'inet avm_guard'
 UNIT = 'avm-tunnel.service'
 # The privileged helper runs as root. AdGuard's installer checks USER under set -u.
@@ -53,30 +55,6 @@ def secure_profile():
             raise RuntimeError(f'Unsafe manager file: {file}')
         if stat.S_IMODE(st.st_mode) != 0o600:
             file.chmod(0o600)
-
-
-def trusted_path(path):
-    """Check each path component, including parents of a symlink target."""
-    for part in (*reversed(path.parents), path):
-        st = part.lstat()
-        if st.st_uid or (not stat.S_ISLNK(st.st_mode) and st.st_mode & 0o022):
-            raise RuntimeError(f'Administrator ownership and restricted writes required for {part}')
-        if stat.S_ISLNK(st.st_mode):
-            if part != path:
-                raise RuntimeError(f'Unexpected directory link: {part}')
-            target = part.readlink()
-            if not target.is_absolute():
-                target = part.parent / target
-            if '..' in target.parts or target.is_symlink():
-                raise RuntimeError(f'Unsupported CLI link: {part}')
-            trusted_path(target)
-
-
-def check_cli():
-    binary = Path(CLI)
-    trusted_path(binary)
-    if not binary.is_file() or not os.access(binary,os.X_OK):
-        raise RuntimeError('AdGuard CLI is not executable.')
 
 
 def install_cli():
@@ -510,6 +488,9 @@ def monitor(lock, pool):
 
 
 def perform(action, city, switch, lan='on', ts='auto'):
+    if action=='secure-cli':
+        secure_cli()
+        return
     if action=='status':
         print(json.dumps(snapshot()),flush=True)
         return

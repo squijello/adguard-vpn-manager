@@ -33,7 +33,7 @@ class Permissions(unittest.TestCase):
                 b.secure_profile()
 
     def test_control_excludes_admin_tasks(self):
-        for name in ('secure-profile','stop','launch','update','install','login','logout'):
+        for name in ('secure-profile','secure-cli','stop','launch','update','install','login','logout'):
             with self.assertRaises(ValueError):
                 control.validated([name])
 

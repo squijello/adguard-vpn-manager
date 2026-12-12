@@ -19,3 +19,11 @@ The installer is pinned to AdguardTeam/AdGuardVPNCLI commit ec31dc136b755184ec84
 Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and always permits the VPN service and can allow private networks and the active Tailscale service according to Settings. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The app contacts api.ipify.org through the tunnel for IPv4 verification. A cached IP does not prove continuous connectivity.
 
 Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Before opening the repository, enable a private vulnerability reporting route and test it.
+
+## Repair of a user-owned CLI
+
+First-run setup checks the CLI before it can disable legacy startup. Repair supports a root-owned absolute link from /usr/local/bin/adguardvpn-cli to /opt/adguardvpn_cli/adguardvpn-cli. The GUI uses a temporary GnuPG home, retrieves the [vendor key](https://github.com/AdguardTeam/AdGuardVPNCLI#verify-releases) from keys.openpgp.org and requires one successful VALIDSIG from 28645AC9776EC4C00BCE2AFC0FE641E7235E2EC6. It runs as the desktop user.
+
+The independent root authorization boundary is a hardcoded SHA-256 allowlist covering only 69abfcc6ca2e0c80236f59d06ca565ab59edfca912ceba3eab401c93a890f683 (CLI 1.7.12, signature and digest reported during laptop testing). Reproduce the digest from a verified vendor release before public distribution. The administrator-only helper accepts no caller-selected paths or hashes. It checks a fresh read, stages only matching bytes in a new file, rechecks the staged file and exchanges directories atomically. It never executes the original file or changes its ownership. Routine passwordless controls cannot authorize this operation.
+
+The former directory is retained under /opt/.avm-before-*/adguardvpn_cli in a root-private folder. Treat its contents as untrusted. Its signature and optional bash-completion.sh remain there, so integrations sourcing that script from the old path may need reconfiguration. No profiles or login jobs are moved. The exchange does not restart or attest an already-running tunnel.

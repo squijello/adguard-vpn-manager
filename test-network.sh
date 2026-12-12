@@ -88,3 +88,27 @@ nft add table inet adguard_killswitch
 timeout 5 /usr/lib/avm/backend status | python3 -c 'import sys,json; assert json.load(sys.stdin)["mode"]=="external"'
 nft list table inet adguard_killswitch
 echo 'Legacy firewall recognized and retained'
+
+# CI runner only. Exercise real ownership and atomic replacement on fixture bytes.
+python3 - <<'PY'
+import hashlib,os,tempfile
+from pathlib import Path
+import cli_trust as t
+with tempfile.TemporaryDirectory(dir='/root') as folder:
+    t.VENDOR=Path(folder)/'adguardvpn_cli'
+    t.CLI=folder+'/entry'
+    t.VENDOR.mkdir()
+    exe=t.VENDOR/t.NAME
+    exe.write_bytes(b'fixture')
+    exe.chmod(0o755)
+    t.REVIEWED=hashlib.sha256(b'fixture').hexdigest()
+    Path(t.CLI).symlink_to(exe)
+    os.chown(exe,1000,1000)
+    os.chown(t.VENDOR,1000,0)
+    assert t.preflight()=='review'
+    t.secure_cli()
+    assert t.preflight()=='ready'
+    assert exe.stat().st_uid==t.VENDOR.stat().st_uid==0
+    assert exe.read_bytes()==b'fixture'
+print('Verified user-owned to administrator-owned CLI migration')
+PY

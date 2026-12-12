@@ -10,6 +10,7 @@ import gi
 # avm runs with Python isolated mode. Only load the packaged desktop module.
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'lib/avm'))
 import onboarding
+import cli_trust
 gi.require_version('Gtk','3.0')
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
@@ -110,7 +111,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 6')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 7')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -147,10 +148,8 @@ class Window(Gtk.ApplicationWindow):
         heading=Gtk.Label(xalign=0)
         heading.set_markup('<span size="large" weight="bold">Set up your VPN</span>')
         page.add(heading)
-        if onboarding.CLI.is_file():
-            explain('AdGuard CLI detected. The manager will reuse it and check its own sign-in.')
-        else:
-            explain('You can install AdGuard CLI after setup. Installation requires administrator approval.')
+        self.cli_note=Gtk.Label(xalign=0,wrap=True,max_width_chars=38)
+        page.add(self.cli_note)
         old_profile=Path(GLib.get_user_data_dir())/'adguardvpn-cli'
         if old_profile.is_dir():
             explain('Your existing personal profile stays separate. Sign in again when prompted.')
@@ -171,6 +170,55 @@ class Window(Gtk.ApplicationWindow):
         page.show_all()
         self.stack.set_visible_child_name('setup')
         self.detect_startup()
+        self.check_setup_cli()
+
+    def check_setup_cli(self):
+        try:
+            state=cli_trust.preflight()
+        except (OSError,RuntimeError) as exc:
+            self.cli_note.set_text(str(exc))
+            self.next.set_sensitive(False)
+            return None
+        self.cli_note.set_text({
+            'ready':'AdGuard CLI detected. The manager uses its own sign-in.',
+            'missing':'You can install AdGuard CLI after setup with administrator approval.',
+            'review':'Your account can change the installed CLI. Verify it before switching startup services.'
+        }[state])
+        self.retire.set_sensitive(state!='review')
+        self.next.set_label('Verify and secure CLI…' if state=='review' else 'Continue')
+        return state
+
+    def secure_setup(self):
+        if self.confirm('Verify and secure AdGuard CLI?',
+                'Fetch AdGuard’s public key and verify the installed release. With administrator approval, replace the CLI directory with a protected copy of the verified executable. The original folder, including shell completion and signature, stays in a private backup under /opt. Startup stays unchanged.',
+                'Verify'):
+            self.next.set_sensitive(False)
+            self.cli_note.set_text('Verifying the AdGuard signature…')
+            worker(self.verify_setup)
+
+    def verify_setup(self):
+        error=None
+        try:
+            onboarding.verify_signature()
+            GLib.idle_add(self.cli_note.set_text,'Authorize the protected copy…')
+            result=sp.run(helper('secure-cli'),capture_output=True,text=True,timeout=120)
+            if result.returncode:
+                error='Authorization cancelled.' if result.returncode in (126,127) else (
+                    result.stderr.strip() or 'Could not secure AdGuard CLI.')
+        except sp.TimeoutExpired:
+            error='Verification or authorization timed out. Check the installation and retry.'
+        except (OSError,sp.SubprocessError,RuntimeError) as exc:
+            error=str(exc)
+        GLib.idle_add(self.setup_result,error)
+
+    def setup_result(self,error):
+        self.next.set_sensitive(True)
+        state=self.check_setup_cli()
+        if error:
+            self.notice.set_text(error+' Startup was not changed.')
+        elif state=='ready':
+            self.detect_startup()
+            self.cli_note.set_text('Verified and secured AdGuard CLI. Review the login service before continuing.')
 
     def detect_startup(self):
         try:
@@ -186,6 +234,12 @@ class Window(Gtk.ApplicationWindow):
         return enabled
 
     def finish_setup(self,*_):
+        state=self.check_setup_cli()
+        if state=='review':
+            self.secure_setup()
+            return
+        if state is None:
+            return
         city=self.destination.get_text().strip()
         enabled=self.detect_startup()
         if enabled is None:
@@ -223,6 +277,13 @@ class Window(Gtk.ApplicationWindow):
             if not self.auto:
                 self.setup_page()
                 assert self.stack.get_visible_child_name()=='setup'
+                from unittest.mock import patch
+                with patch.object(cli_trust,"preflight",return_value="review"), patch.object(self,"confirm",return_value=False), patch.object(onboarding,"disable_startup") as disable:
+                    self.finish_setup()
+                    assert self.next.get_sensitive() and self.stack.get_visible_child_name()=="setup"
+                    disable.assert_not_called()
+                    self.setup_result("Authorization cancelled.")
+                    assert "Startup was not changed" in self.notice.get_text()
                 self.destination.set_text('')
                 self.finish_setup()
                 assert self.stack.get_visible_child_name()=='setup'

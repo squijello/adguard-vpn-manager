@@ -5,7 +5,7 @@ Record the build, OS, CLI version and result for each test. Mark anything untest
 ## Laptop on Wi-Fi
 
 1. Leave the old VPN connected. Install the manager and review the proposed city and old login service. Cancel once and verify the existing setup is unaffected.
-2. Reopen, choose the city and approve disabling the old job. Verify the current tunnel stays up. If on standby, reboot, then open the manager manually. During this handoff ordinary internet is available.
+2. On a user-owned CLI, cancel verification and confirm startup stays enabled. Retry verification, approve the protected copy and confirm root ownership, identical executable digest and unchanged login state. Then choose the city and approve disabling the old job. Verify the current tunnel stays up. If on standby, reboot, then open the manager manually. During this handoff ordinary internet is available.
 3. Authenticate through the browser. Connect with the guard on. Check the server, public IP, tunnel route, LAN access, OpenCloud and Tailscale. Verify local services on the home network.
 4. Switch between home Wi-Fi and a phone hotspot. Repeat with a temporary Wi-Fi outage and after suspend. Check live connectivity independently of the tray. Confirm the guard remains installed on tunnel loss. Use external observation for direct IPv4 and IPv6 leaks during these transitions. Record IPv6 as untested on IPv4-only networks.
 5. Test disconnect, reconnect, tray close and reopen, opt-in login startup and passwordless permission enrollment and revocation. Reboot and confirm a single manager starts.
