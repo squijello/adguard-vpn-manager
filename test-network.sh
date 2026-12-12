@@ -19,6 +19,7 @@ probe() { ping -q -c 1 -W 1 "$1" >/dev/null; }
 probe 192.0.2.2
 probe 2001:db8::2
 python3 -c "import backend; print(backend.rules(''))" | nft -f -
+python3 -c 'import backend; assert backend.guarded()'
 probe 192.168.50.2
 ip link set wired down
 ip link set wired name tun0
@@ -32,7 +33,10 @@ probe 192.168.50.2
 for address in 192.0.2.2 2001:db8::2; do
     if probe "$address"; then echo "Unexpected direct route to $address"; exit 1; fi
 done
+python3 -c 'import backend; assert backend.guarded()'
 nft delete table inet avm_guard
+nft add table inet avm_guard
+python3 -c 'import backend; assert not backend.guarded(); backend.guard(False); assert not backend.has_guard_table()'
 probe 192.0.2.2
 probe 2001:db8::2
 echo 'Direct IPv4/IPv6 blocked after simulated tunnel loss, LAN reachable, recovery verified'

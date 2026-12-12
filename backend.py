@@ -56,12 +56,23 @@ def rules(tailscale):
 """
 
 
-def guarded():
-    return 'table '+TABLE in run('nft', 'list', 'tables').splitlines()
+def has_guard_table(tables=None):
+    if tables is None:
+        tables = run('nft', 'list', 'tables').splitlines()
+    return 'table '+TABLE in tables
+
+
+def guarded(tables=None):
+    if not has_guard_table(tables):
+        return False
+    data = json.loads(run('nft', '-j', 'list', 'table', 'inet', 'avm_guard'))
+    return any(chain.get('name') == 'output' and chain.get('type') == 'filter'
+               and chain.get('hook') == 'output' and chain.get('policy') == 'drop'
+               for entry in data['nftables'] for chain in [entry.get('chain', {})])
 
 
 def guard(enable):
-    old = f'delete table {TABLE}\n' if guarded() else ''
+    old = f'delete table {TABLE}\n' if has_guard_table() else ''
     if enable:
         run('systemctl', 'start', 'avm.slice')
         group = run('systemctl', 'show', 'tailscaled.service', '-p', 'ControlGroup',
@@ -112,7 +123,10 @@ def inspect(cache=None):
     if key is None:
         if cache is not None:
             cache.clear()
-        return cli_status()
+        state = cli_status()
+        if state['mode'] == 'online':
+            raise TunnelPending('Waiting for a verified manager tunnel.')
+        return state
     if cache is not None and cache.get('key') == key and time.monotonic() < cache['until']:
         return cache['info'].copy()
     try:
@@ -128,15 +142,26 @@ def inspect(cache=None):
     return info
 
 
+ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+CONNECTED = re.compile(r'(?im)^[ \t]*Connected to (.+?) in TUN mode, running on tun0[ \t]*$')
+
+
 def cli_status(timeout=25):
     if not Path(CLI).is_file():
         return {'mode':'install'}
     try:
         status = run(CLI, 'status', check=False, data='', merge=True, timeout=timeout)
-    except sp.TimeoutExpired:
+    except sp.TimeoutExpired as exc:
+        # Some builds print the status before finishing other work. Only
+        # accept a complete online line, and still require a bound probe.
+        output = (exc.stdout or b'').decode('utf-8', 'replace')
+        complete = output.rpartition('\n')[0]
+        match = CONNECTED.search(ANSI.sub('', complete))
+        if timeout == 3 and match:
+            return dict(mode='online', city=match[1], update='', ip=public_ip())
         raise StatusTimeout(f'AdGuard did not answer the status check within {timeout} seconds.') from None
-    status = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', status)
-    match = re.search(r'(?im)^[ \t]*Connected to (.+?) in TUN mode, running on tun0[ \t]*$', status)
+    status = ANSI.sub('', status)
+    match = CONNECTED.search(status)
     update = re.search(r'AdGuard VPN v([\d.]+) is now available', status)
     if match:
         if not routed():
@@ -157,18 +182,20 @@ def cli_status(timeout=25):
 
 def snapshot(cache=None):
     tables = run('nft', 'list', 'tables').splitlines()
-    active = 'table '+TABLE in tables
+    active = guarded(tables)
     legacy = 'table inet adguard_killswitch' in tables
     external = (Path('/sys/class/net/tun0').exists() and
                 run('systemctl','is-active',UNIT,check=False) != 'active')
     if legacy or external:
         detail = ('Existing VPN firewall detected.' if legacy else 'Another service owns tun0.')
         return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
+    if active and not Path('/sys/class/net/tun0').exists():
+        return dict(mode='error', guard=True, error='Tunnel unavailable. Direct internet is blocked.')
     return dict(inspect(cache), guard=active)
 
 
 def public_ip():
-    result=run('curl','--interface','tun0','-4','-fsS','--max-time','10','https://api.ipify.org')
+    result=run('curl','-q','--interface','tun0','-4','-fsS','--max-time','10','https://api.ipify.org')
     return str(ipaddress.IPv4Address(result))
 
 
@@ -319,7 +346,7 @@ def refresh_city(info, cache, pool):
         else:
             info['metadata'] = 'unconfirmed'
             cache['until'] = time.monotonic()+60
-        cache['info'] = info.copy()
+        cache['info'] = {k:v for k,v in info.items() if k != 'guard'}
 
 
 def watch(lock):
@@ -346,7 +373,11 @@ def monitor(lock, pool):
                 cache.clear()
         except Exception as exc:
             cache.clear()
-            info=dict(mode='error',error=str(exc),guard=guarded())
+            try:
+                active=guarded()
+            except (OSError, RuntimeError, ValueError, sp.TimeoutExpired, KeyError):
+                active=None
+            info=dict(mode='error',error=str(exc),guard=active)
         try:
             print(json.dumps(dict(info, started=started)),flush=True)
         except BrokenPipeError:
@@ -372,7 +403,8 @@ def perform(action, city, switch):
             wait_for_network()
         info=connect(city,switch=='on')
     elif action=='guard':
-        if switch=='on' and inspect()['mode']!='online':
+        info=inspect()
+        if info['mode']!='online':
             raise RuntimeError('Connect first')
         guard(switch=='on')
     elif action in ('install','update','login','logout'):
@@ -381,7 +413,7 @@ def perform(action, city, switch):
         if action=='install':
             if Path(CLI).exists():
                 raise RuntimeError('CLI already installed')
-            script=run('curl','-fsS','--proto','=https',INSTALL)
+            script=run('curl','-q','-fsS','--proto','=https',INSTALL)
             run('sh','-s','--','-v','-o','/usr/local/bin','-a','y',data=script,timeout=180)
         elif action=='login':
             with sp.Popen([CLI,'login'],env=ENV,stdout=sp.PIPE,stdin=sp.PIPE,

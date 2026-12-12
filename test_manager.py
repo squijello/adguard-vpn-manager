@@ -120,7 +120,7 @@ class TestManager(unittest.TestCase):
 
     @patch.object(b,'inspect',return_value={'mode':'online'})
     @patch.object(b.Path,'exists',return_value=True)
-    @patch.object(b,'run',side_effect=['table inet avm_guard','active'])
+    @patch.object(b,'run',side_effect=['table inet avm_guard','{"nftables":[{"chain":{"name":"output","type":"filter","hook":"output","policy":"drop"}}]}','active'])
     def test_owned_tunnel(self,run,exists,inspect):
         self.assertEqual(b.snapshot(),dict(mode='online',guard=True))
         inspect.assert_called_once()
@@ -176,7 +176,7 @@ class TestConcurrency(unittest.TestCase):
     def test_click_during_refresh(self):
         import threading
         for action in ('guard','off'):
-            with self.subTest(action=action), patch.object(b,'run') as run, patch.object(b,'guard') as guard, patch.object(b,'inspect',return_value={}), patch.object(b,'guarded',return_value=False), patch('builtins.print'):
+            with self.subTest(action=action), patch.object(b,'run') as run, patch.object(b,'guard') as guard, patch.object(b,'inspect',return_value={'mode':'online'}), patch.object(b,'guarded',return_value=False), patch('builtins.print'):
                 self.assertTrue(b.try_lock(self.monitor))
                 timer=threading.Timer(.12,b.fcntl.flock,args=(self.monitor,b.fcntl.LOCK_UN))
                 timer.start()
@@ -309,7 +309,8 @@ class TestCityRefresh(unittest.TestCase):
         self.assertEqual(info['city'],'TORONTO')
         self.assertNotIn('metadata',info)
         self.assertEqual(info['ip'],'192.0.2.1')
-        self.assertEqual(info,self.cache['info'])
+        self.assertNotIn('guard',self.cache['info'])
+        self.assertEqual(info,dict(self.cache['info'],guard=True))
 
     @patch.object(b,'tunnel_key',return_value=('8','3600'))
     def test_stale_city(self,_):
@@ -323,3 +324,54 @@ class TestCityRefresh(unittest.TestCase):
         self.future.set_exception(b.StatusTimeout())
         self.assertEqual(self.finish()['metadata'],'unconfirmed')
         self.assertLessEqual(self.cache['until'],b.time.monotonic()+60)
+
+class BetaChecks(unittest.TestCase):
+    @patch.object(b,'run')
+    def test_guard_chain(self,run):
+        tables=['table inet avm_guard']
+        chain=dict(name='output',type='filter',hook='output',policy='drop')
+        for change in ({},{'policy':'accept'},{'hook':'input'},{'name':'other'}):
+            run.return_value=b.json.dumps(dict(nftables=[{'chain':dict(chain,**change)}]))
+            self.assertEqual(b.guarded(tables),not change)
+        run.return_value='{"nftables":[{"table":{}}]}'
+        self.assertFalse(b.guarded(tables))
+
+    @patch.object(b.Path,'exists',return_value=False)
+    @patch.object(b,'guarded',return_value=True)
+    @patch.object(b,'run',return_value='table inet avm_guard')
+    @patch.object(b,'cli_status')
+    def test_guard_after_loss_skips_cli(self,cli,*_):
+        state=b.snapshot()
+        self.assertTrue(state['guard'])
+        self.assertEqual(state['mode'],'error')
+        cli.assert_not_called()
+
+    @patch.object(b,'tunnel_key',return_value=None)
+    @patch.object(b,'cli_status',return_value=dict(mode='online'))
+    def test_cli_without_owner(self,*_):
+        with self.assertRaises(b.TunnelPending):
+            b.inspect()
+
+    @patch.object(b.Path,'is_file',return_value=True)
+    @patch.object(b,'tunnel_key',return_value=('1','2'))
+    @patch.object(b,'run')
+    @patch.object(b,'public_ip',return_value='192.0.2.1')
+    def test_complete_line_before_timeout(self,probe,run,*_):
+        line=b'Connected to TORONTO in TUN mode, running on tun0'
+        run.side_effect=b.sp.TimeoutExpired('status',3,output=line+b'\n')
+        self.assertEqual(b.inspect()['city'],'TORONTO')
+        probe.assert_called_once()
+        run.side_effect=b.sp.TimeoutExpired('status',3,output=line)
+        self.assertEqual(b.inspect()['city'],'')
+        probe.side_effect=RuntimeError('probe failed')
+        with self.assertRaises(RuntimeError):
+            b.inspect()
+
+    @patch.object(b,'run')
+    @patch.object(b,'inspect',return_value={'mode':'offline'})
+    def test_update_scope(self,inspect,run):
+        with patch.object(b,'guarded',return_value=True), self.assertRaises(RuntimeError):
+            b.perform('update','Toronto','on')
+        with patch.object(b,'guarded',return_value=False), patch.object(b.Path,'exists',return_value=True), self.assertRaises(RuntimeError):
+            b.perform('update','Toronto','on')
+        run.assert_not_called()

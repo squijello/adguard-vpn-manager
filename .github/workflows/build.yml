@@ -25,8 +25,15 @@ jobs:
           python3 -c "import backend; print(backend.rules(''))" | sudo nft -c -f -
           sudo unshare --net bash test-network.sh
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
-          timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
+          GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
+          sudo /usr/lib/avm/access allow
+          sudo apt-get install -y --reinstall ./dist/*.deb
+          sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
           sudo apt-get remove -y adguard-vpn-manager
+          sudo test ! -e "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          test ! -e /usr/bin/avm
+          test ! -e /usr/lib/avm/control
+          echo "Reinstall preserved access and removal cleared the helper and enrollment"
       - id: package
         run: |
           version=$(cat VERSION)

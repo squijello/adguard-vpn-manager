@@ -12,16 +12,18 @@ install -Dm755 control.py "$root/usr/lib/avm/control"
 install -Dm755 access.py "$root/usr/lib/avm/access"
 install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/io.github.squijello.avm.policy"
 install -Dm755 manager.py "$root/usr/bin/avm"
+install -Dm644 -t "$root/usr/share/icons/hicolor/scalable/apps" icons/*.svg
 install -Dm644 -t "$root/lib/systemd/system" avm.slice avm-tunnel.service
 mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
 cat > "$root/usr/share/applications/avm.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=VPN Manager
-Icon=network-vpn
+Name=AdGuard VPN Manager
+Icon=avm
 Exec=/usr/bin/avm
 Categories=Network;GTK;
 Terminal=false
+TryExec=/usr/bin/avm
 DESKTOP
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: adguard-vpn-manager
@@ -30,7 +32,7 @@ Architecture: all
 Section: net
 Priority: optional
 Maintainer: VPN Manager contributors <squijello@users.noreply.github.com>
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, polkitd, curl, ca-certificates, iproute2, nftables, systemd
+Depends: librsvg2-common, python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, polkitd, curl, ca-certificates, iproute2, nftables, systemd
 Description: Unofficial GTK desktop manager for AdGuard VPN CLI
  Uses a dedicated systemd slice and optional nftables output filter.
 CONTROL

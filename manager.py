@@ -30,39 +30,47 @@ def worker(fn,*args):
 
 class Window(Gtk.ApplicationWindow):
     def __init__(self,app):
-        super().__init__(application=app,title='VPN Manager')
-        self.set_default_size(360,440)
-        self.set_border_width(22)
-        self.set_icon_name('network-vpn')
+        super().__init__(application=app,title='AdGuard VPN Manager')
+        self.set_default_size(352,-1)
+        self.set_border_width(20)
+        self.set_icon_name('avm')
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
-        self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14)
+        self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         self.add(self.panel)
         self.info={}
         self.last_command=0
         self.busy=False
         self.auto='--login' in sys.argv
         prefs=json.loads(PREFS.read_text()) if PREFS.exists() else {}
-        self.icon=Gtk.Image.new_from_icon_name('network-vpn-symbolic',Gtk.IconSize.DIALOG)
-        self.icon.set_pixel_size(58)
+        self.icon=Gtk.Image.new_from_icon_name('avm',Gtk.IconSize.DIALOG)
+        self.icon.set_pixel_size(60)
         self.title_label=Gtk.Label()
         self.detail=Gtk.Label(label='Checking VPN…',wrap=True,max_width_chars=36)
+        self.detail.set_justify(Gtk.Justification.CENTER)
+        self.detail.set_selectable(True)
+        self.detail.get_style_context().add_class('dim-label')
         self.primary=Gtk.Button(label='Check status',height_request=44)
         self.primary.set_sensitive(False)
         self.primary.get_style_context().add_class('suggested-action')
-        self.primary.connect('clicked',lambda *_: self.execute(self.action))
+        self.primary.connect('clicked',self.primary_clicked)
         self.action='status'
         for widget in [self.icon,self.title_label,self.detail,self.primary,Gtk.Separator()]:
             self.panel.pack_start(widget,False,False,0)
-        self.kill=Gtk.Switch(active=prefs.get('guard',True))
+        self.prefer_guard=prefs.get('guard',True)
+        self.kill=Gtk.Switch(active=self.prefer_guard)
         self.start=Gtk.Switch(active=AUTO.exists())
+        self.kill.set_tooltip_text('Block direct internet traffic if the VPN drops. Local network and Tailscale traffic remain allowed.')
+        self.start.set_tooltip_text('Connect in the tray after you sign in to your desktop.')
         self.row('Kill switch',self.kill)
         self.row('Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
         settings=Gtk.Expander(label='Settings')
         settings.set_resize_toplevel(True)
+        self.settings=settings
         self.panel.add(settings)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+        box.set_margin_top(10)
         settings.add(box)
         self.city=Gtk.Entry(text=prefs.get('city','Toronto'),placeholder_text='City for next connection')
         box.add(Gtk.Label(label='City for next connection',xalign=0))
@@ -72,15 +80,20 @@ class Window(Gtk.ApplicationWindow):
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
         access=Gtk.Button(label='Passwordless controls…')
         access.connect('clicked',self.manage_access)
-        box.add(access)
-        box.add(self.logout)
+        tools=Gtk.Box(spacing=8)
+        tools.pack_start(access,True,True,0)
+        tools.add(self.logout)
+        box.add(tools)
+        about=Gtk.Label(label='Unofficial client  ·  Beta 1')
+        about.get_style_context().add_class('dim-label')
+        box.add(about)
         self.update=Gtk.Button()
-        self.update.connect('clicked',lambda *_: self.execute('update'))
+        self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
         self.update.set_no_show_all(True)
-        self.tray=Tray.Indicator.new('avm','network-vpn',Tray.IndicatorCategory.SYSTEM_SERVICES)
+        self.tray=Tray.Indicator.new('avm','avm',Tray.IndicatorCategory.SYSTEM_SERVICES)
         menu=Gtk.Menu()
-        for label,callback in [('Open VPN Manager',self.present),('Quit interface',app.quit)]:
+        for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit interface',app.quit)]:
             item=Gtk.MenuItem(label=label)
             item.connect('activate',lambda _,fn=callback:fn())
             menu.append(item)
@@ -96,6 +109,9 @@ class Window(Gtk.ApplicationWindow):
 
     def smoke(self,app):
         try:
+            theme=Gtk.IconTheme.get_default()
+            for name in ('avm','avm-online','avm-offline','avm-alert'):
+                assert theme.load_icon(name,32,0)
             if self.auto:
                 assert not self.get_visible()
                 actions=[]
@@ -122,6 +138,14 @@ class Window(Gtk.ApplicationWindow):
             assert self.info['mode']=='external'
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             self.last_command=0
+            self.settings.set_expanded(True)
+            assert self.settings.get_resize_toplevel()
+            self.settings.set_expanded(False)
+            self.show_state(dict(mode='offline',guard=False,update='1.8.3'))
+            assert self.update.get_visible() and self.update.get_sensitive()
+            self.show_state(dict(mode='online',guard=False,city='Toronto',update='1.8.3'))
+            assert not self.update.get_sensitive() and not self.kill.get_active()
+            assert self.icon.get_icon_name()[0]=='avm-alert'
             self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
             assert 'Checking location' in self.detail.get_text() and self.action=='off'
             self.show_state(dict(mode='online',city='',guard=True,metadata='unconfirmed'))
@@ -129,6 +153,7 @@ class Window(Gtk.ApplicationWindow):
             self.smoke_actions=[]
             self.execute=self.smoke_actions.append
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+            assert self.icon.get_icon_name()[0]=='avm-online' and self.kill.get_active()
             self.close()
             GLib.timeout_add(200,self.check_reopen,app,2)
         except Exception:
@@ -166,7 +191,7 @@ class Window(Gtk.ApplicationWindow):
 
     def save(self,*_):
         PREFS.parent.mkdir(parents=True,exist_ok=True)
-        PREFS.write_text(json.dumps(dict(city=self.city.get_text(),guard=self.kill.get_active())))
+        PREFS.write_text(json.dumps(dict(city=self.city.get_text(),guard=self.prefer_guard)))
 
     def manage_access(self,*_):
         dialog=Gtk.MessageDialog(transient_for=self,modal=True,text='Passwordless VPN controls')
@@ -174,7 +199,7 @@ class Window(Gtk.ApplicationWindow):
             'Allow programs running as your active local account to monitor, connect, '
             'disconnect and change the kill switch for this computer. This includes '
             'turning protection off. Installation, updates and account actions still '
-            'require administrator authorization. Restart VPN Manager after a change.')
+            'require administrator authorization. Restart AdGuard VPN Manager after a change.')
         dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
         dialog.add_button('Revoke',1)
         dialog.add_button('Allow',2)
@@ -186,14 +211,42 @@ class Window(Gtk.ApplicationWindow):
     def autostart(self,*_):
         if self.start.get_active():
             AUTO.parent.mkdir(parents=True,exist_ok=True)
-            AUTO.write_text('[Desktop Entry]\nType=Application\nName=VPN Manager\nExec=/usr/bin/avm --login\n')
+            AUTO.write_text('[Desktop Entry]\nType=Application\nName=AdGuard VPN Manager\nTryExec=/usr/bin/avm\nExec=/usr/bin/avm --login\n')
         else:
             AUTO.unlink(missing_ok=True)
+
+    def confirm(self,title,detail,button):
+        dialog=Gtk.MessageDialog(transient_for=self,modal=True,text=title)
+        dialog.format_secondary_text(detail)
+        dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
+        dialog.add_button(button,Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        response=dialog.run()
+        dialog.destroy()
+        return response==Gtk.ResponseType.OK
+
+    def primary_clicked(self,*_):
+        action=self.action
+        if action=='install' and not self.confirm('Install AdGuard VPN CLI?',
+                'Download and run AdGuard’s official installer as administrator. The CLI is shared across this computer.',
+                'Install'):
+            return
+        if self.action==action:
+            self.execute(action)
+
+    def update_clicked(self,*_):
+        if self.info.get('mode')!='offline' or self.info.get('guard') is not False:
+            return
+        if self.confirm('Update AdGuard VPN CLI?',
+                'The update uses your regular connection and affects every profile. Connect again when it finishes.',
+                'Update'):
+            self.execute('update')
 
     def change_guard(self,*_):
         if self.info.get('mode')=='online':
             self.execute('guard')
         else:
+            self.prefer_guard=self.kill.get_active()
             self.save()
 
     def watch(self):
@@ -229,24 +282,31 @@ class Window(Gtk.ApplicationWindow):
         elif mode=='offline':
             detail='Not protected'
         self.primary.set_sensitive(mode!='external')
-        self.kill.set_sensitive(mode!='external')
+        self.kill.set_sensitive(mode in ('online','offline','install','login') and (online or not guard))
+        with self.kill.handler_block(self.guard_signal):
+            self.kill.set_active(bool(guard) if online or guard else self.prefer_guard)
         self.action=action
         self.primary.set_label(label)
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
         self.detail.set_text(detail)
-        icon='network-vpn' if online else 'network-offline'
-        self.icon.set_from_icon_name(icon+'-symbolic',Gtk.IconSize.DIALOG)
-        self.tray.set_icon_full(icon,title)
+        if online and guard:
+            icon='avm-online'
+        elif online or guard or mode in ('error','external'):
+            icon='avm-alert'
+        else:
+            icon='avm-offline'
+        self.icon.set_from_icon_name(icon,Gtk.IconSize.DIALOG)
+        self.tray.set_icon_full(icon,title+' · '+detail.split('\n')[0])
         self.logout.set_sensitive(mode=='offline' and not guard)
         self.update.set_visible(bool(info.get('update')))
-        prefix='Disconnect to update CLI to ' if online else 'Update CLI to '
+        prefix='Disconnect first to update CLI to ' if online else 'Update CLI to '
         self.update.set_label(prefix+info.get('update',''))
         self.update.set_sensitive(mode=='offline' and not guard)
         if self.auto:
             self.auto=False
             if action=='on':
                 self.execute('autoconnect')
-            elif not online or (self.kill.get_active() and not guard):
+            elif not online or (self.prefer_guard and not guard):
                 self.present()
 
     def execute(self,action):
@@ -255,7 +315,10 @@ class Window(Gtk.ApplicationWindow):
         self.last_command=time.monotonic_ns()
         self.busy=True
         self.panel.set_sensitive(False)
-        self.detail.set_text('Waiting for authorization or AdGuard…')
+        labels={'on':'Connecting…','autoconnect':'Connecting…','off':'Disconnecting…',
+                'login':'Finish signing in through your browser…','update':'Updating AdGuard VPN CLI…',
+                'install':'Installing AdGuard VPN CLI…','guard':'Applying kill switch…'}
+        self.detail.set_text(labels.get(action,'Waiting for authorization or AdGuard…'))
         worker(self.command,action,self.city.get_text(),'on' if self.kill.get_active() else 'off')
 
     def command(self,action,*args):
@@ -285,10 +348,10 @@ class Window(Gtk.ApplicationWindow):
                 or (self.kill.get_active() and not info.get('guard'))):
             self.present()
         if action in ('allow','revoke'):
-            self.detail.set_text(error or 'Permission saved. Quit from the tray and reopen VPN Manager.')
+            self.detail.set_text(error or 'Permission saved. Quit from the tray and reopen AdGuard VPN Manager.')
             dialog=Gtk.MessageDialog(transient_for=self,modal=True,
                 buttons=Gtk.ButtonsType.CLOSE,text='Permission change failed' if error else 'Permission saved')
-            dialog.format_secondary_text(error or 'Quit from the tray and reopen VPN Manager to test the new setting.')
+            dialog.format_secondary_text(error or 'Quit from the tray and reopen AdGuard VPN Manager to test the new setting.')
             dialog.run()
             dialog.destroy()
             return
@@ -297,6 +360,7 @@ class Window(Gtk.ApplicationWindow):
                 with self.kill.handler_block(self.guard_signal):
                     self.kill.set_active(self.info['guard'])
             else:
+                self.prefer_guard=self.kill.get_active()
                 self.save()
         if error:
             if error.endswith('No change was made.') and self.info:
