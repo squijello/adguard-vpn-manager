@@ -19,6 +19,9 @@ def helper(action, *args):
     return ['/usr/bin/pkexec','/usr/lib/avm/'+program,action,*args]
 
 
+APP_ID = 'io.github.squijello.VpnManager'
+GLib.set_prgname(APP_ID)
+GLib.set_application_name('AdGuard VPN Manager')
 CONFIG = Path(GLib.get_user_config_dir())
 PREFS = CONFIG/'avm.json'
 AUTO = CONFIG/'autostart/avm.desktop'
@@ -33,7 +36,7 @@ class Window(Gtk.ApplicationWindow):
         super().__init__(application=app,title='AdGuard VPN Manager')
         self.set_default_size(352,-1)
         self.set_border_width(20)
-        self.set_icon_name('avm')
+        self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         self.add(self.panel)
@@ -42,13 +45,11 @@ class Window(Gtk.ApplicationWindow):
         self.busy=False
         self.auto='--login' in sys.argv
         prefs=json.loads(PREFS.read_text()) if PREFS.exists() else {}
-        self.icon=Gtk.Image.new_from_icon_name('avm',Gtk.IconSize.DIALOG)
+        self.icon=Gtk.Image.new_from_icon_name(APP_ID,Gtk.IconSize.DIALOG)
         self.icon.set_pixel_size(60)
         self.title_label=Gtk.Label()
         self.detail=Gtk.Label(label='Checking VPN…',wrap=True,max_width_chars=36)
         self.detail.set_justify(Gtk.Justification.CENTER)
-        self.detail.set_selectable(True)
-        self.detail.get_style_context().add_class('dim-label')
         self.primary=Gtk.Button(label='Check status',height_request=44)
         self.primary.set_sensitive(False)
         self.primary.get_style_context().add_class('suggested-action')
@@ -84,14 +85,14 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 1')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 2')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
         self.update.set_no_show_all(True)
-        self.tray=Tray.Indicator.new('avm','avm',Tray.IndicatorCategory.SYSTEM_SERVICES)
+        self.tray=Tray.Indicator.new(APP_ID,APP_ID,Tray.IndicatorCategory.SYSTEM_SERVICES)
         menu=Gtk.Menu()
         for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit interface',app.quit)]:
             item=Gtk.MenuItem(label=label)
@@ -110,8 +111,13 @@ class Window(Gtk.ApplicationWindow):
     def smoke(self,app):
         try:
             theme=Gtk.IconTheme.get_default()
-            for name in ('avm','avm-online','avm-offline','avm-alert'):
-                assert theme.load_icon(name,32,0)
+            assert not self.detail.get_selectable() and not self.detail.get_can_focus()
+            desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
+            assert desktop and desktop.get_name()=='AdGuard VPN Manager'
+            assert desktop.get_string('Icon')==self.get_icon_name()==APP_ID
+            for suffix in ('','-online','-offline','-alert','-tray-online','-tray-offline','-tray-alert'):
+                assert theme.load_icon(APP_ID+suffix,22,0)
+            print('Launcher, icon names, tray assets and non-selectable status verified')
             if self.auto:
                 assert not self.get_visible()
                 actions=[]
@@ -145,15 +151,16 @@ class Window(Gtk.ApplicationWindow):
             assert self.update.get_visible() and self.update.get_sensitive()
             self.show_state(dict(mode='online',guard=False,city='Toronto',update='1.8.3'))
             assert not self.update.get_sensitive() and not self.kill.get_active()
-            assert self.icon.get_icon_name()[0]=='avm-alert'
+            assert self.icon.get_icon_name()[0]==APP_ID+'-alert'
             self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
-            assert 'Checking location' in self.detail.get_text() and self.action=='off'
+            assert self.detail.get_text()=='Kill switch active\n192.0.2.1' and self.action=='off'
+            assert self.tray.get_icon()==APP_ID+'-tray-online'
             self.show_state(dict(mode='online',city='',guard=True,metadata='unconfirmed'))
             assert 'Location unconfirmed' in self.detail.get_text()
             self.smoke_actions=[]
             self.execute=self.smoke_actions.append
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
-            assert self.icon.get_icon_name()[0]=='avm-online' and self.kill.get_active()
+            assert self.icon.get_icon_name()[0]==APP_ID+'-online' and self.kill.get_active()
             self.close()
             GLib.timeout_add(200,self.check_reopen,app,2)
         except Exception:
@@ -273,8 +280,9 @@ class Window(Gtk.ApplicationWindow):
         detail=info.get('error','')
         if online:
             pending=info.get('metadata') in ('timeout','pending')
-            detail=info['city'].title() or ('Checking location…' if pending else 'Location unconfirmed')
-            detail+=' · Kill switch active' if guard else ' · Kill switch off'
+            city=info['city'].title() or ('' if pending else 'Location unconfirmed')
+            protection='Kill switch active' if guard else 'Kill switch off'
+            detail=' · '.join(filter(None,(city,protection)))
             if info.get('ip'):
                 detail+='\n'+info['ip']
         elif guard and mode!='external':
@@ -290,13 +298,13 @@ class Window(Gtk.ApplicationWindow):
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
         self.detail.set_text(detail)
         if online and guard:
-            icon='avm-online'
+            state='online'
         elif online or guard or mode in ('error','external'):
-            icon='avm-alert'
+            state='alert'
         else:
-            icon='avm-offline'
-        self.icon.set_from_icon_name(icon,Gtk.IconSize.DIALOG)
-        self.tray.set_icon_full(icon,title+' · '+detail.split('\n')[0])
+            state='offline'
+        self.icon.set_from_icon_name(APP_ID+'-'+state,Gtk.IconSize.DIALOG)
+        self.tray.set_icon_full(APP_ID+'-tray-'+state,title+' · '+detail.split('\n')[0])
         self.logout.set_sensitive(mode=='offline' and not guard)
         self.update.set_visible(bool(info.get('update')))
         prefix='Disconnect first to update CLI to ' if online else 'Update CLI to '
@@ -378,7 +386,7 @@ class Window(Gtk.ApplicationWindow):
                 self.execute('on')
 
 
-app=Gtk.Application(application_id='io.github.squijello.VpnManager')
+app=Gtk.Application(application_id=APP_ID)
 def activate(app):
     windows=app.get_windows()
     if windows:

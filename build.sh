@@ -12,14 +12,19 @@ install -Dm755 control.py "$root/usr/lib/avm/control"
 install -Dm755 access.py "$root/usr/lib/avm/access"
 install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/io.github.squijello.avm.policy"
 install -Dm755 manager.py "$root/usr/bin/avm"
-install -Dm644 -t "$root/usr/share/icons/hicolor/scalable/apps" icons/*.svg
+app_id=io.github.squijello.VpnManager
+for icon in icons/avm*.svg; do
+    install -Dm644 "$icon" "$root/usr/share/icons/hicolor/scalable/apps/$app_id${icon#icons/avm}"
+done
 install -Dm644 -t "$root/lib/systemd/system" avm.slice avm-tunnel.service
 mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
-cat > "$root/usr/share/applications/avm.desktop" <<DESKTOP
+cat > "$root/usr/share/applications/$app_id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=AdGuard VPN Manager
-Icon=avm
+Icon=$app_id
+StartupWMClass=$app_id
+Comment=Unofficial desktop controls for AdGuard VPN CLI
 Exec=/usr/bin/avm
 Categories=Network;GTK;
 Terminal=false
