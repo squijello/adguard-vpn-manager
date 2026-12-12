@@ -77,7 +77,7 @@ class Window(Gtk.ApplicationWindow):
             for mode in ('online','offline','login','install','error'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
-            self.smoke_ok=True
+            app.smoke_ok=True
             GLib.idle_add(app.quit)
         else:
             worker(self.watch)
@@ -126,6 +126,8 @@ class Window(Gtk.ApplicationWindow):
         detail=info.get('error','')
         if online:
             detail=info['city'].title()+(' · Kill switch active' if guard else ' · Kill switch off')
+            if info.get('ip'):
+                detail+='\n'+info['ip']
         elif guard:
             title,action,label='Firewall active','off','Disconnect and allow internet'
         elif mode=='offline':
@@ -194,4 +196,7 @@ def activate(app):
     window=app.get_active_window() or Window(app)
     window.present()
 app.connect('activate',activate)
-sys.exit(app.run(sys.argv[:1]))
+result=app.run(sys.argv[:1])
+if '--smoke' in sys.argv and not getattr(app,'smoke_ok',False):
+    sys.exit(1)
+sys.exit(result)

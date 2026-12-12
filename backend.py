@@ -2,6 +2,7 @@
 """Privileged operations. Arguments are validated even when invoked from the GUI."""
 import fcntl
 import json
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -84,8 +85,13 @@ def inspect():
     elif 'disconnected' in status.lower() or 'not connected' in status.lower():
         mode = 'offline'
     else:
-        raise RuntimeError(status[:300] or 'Unable to read AdGuard status')
+        raise RuntimeError('Unexpected CLI status or unverified tunnel route')
     return dict(mode=mode, city=match[1] if match else '', update=update[1] if update else '')
+
+
+def public_ip():
+    result=run('curl','--interface','tun0','-4','-fsS','--max-time','10','https://api.ipify.org')
+    return str(ipaddress.IPv4Address(result))
 
 
 def connect(city, kill):
@@ -99,8 +105,7 @@ def connect(city, kill):
     run('systemctl','restart',UNIT,timeout=65)
     for _ in range(20):
         if routed() and inspect()['mode']=='online':
-            run('curl','--interface','tun0','-4','-fsS','--max-time','10','https://api.ipify.org')
-            return
+            return public_ip()
         time.sleep(.5)
     raise RuntimeError('AdGuard did not establish a verified tun0 route.')
 
@@ -112,10 +117,19 @@ def main(action, city='Toronto', switch='on'):
     ROOT.mkdir(mode=0o700,exist_ok=True)
     os.chdir(ROOT)
     if action=='watch':
+        last_city=None
+        address=None
         while True:
             try:
                 info=inspect()
                 info['guard']=guarded()
+                if info['mode']=='online':
+                    if last_city!=info['city']:
+                        address=public_ip()
+                        last_city=info['city']
+                    info['ip']=address
+                else:
+                    last_city=None
                 print(json.dumps(info),flush=True)
             except BrokenPipeError:
                 return
@@ -126,11 +140,12 @@ def main(action, city='Toronto', switch='on'):
     fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
     if action=='launch':
         raise ValueError('Use the tunnel service')
+    address=None
     if action=='off':
         run('systemctl','stop',UNIT,timeout=70)
         guard(False)
     elif action=='on':
-        connect(city,switch=='on')
+        address=connect(city,switch=='on')
     elif action=='guard':
         if switch=='on' and inspect()['mode']!='online':
             raise RuntimeError('Connect first')
@@ -160,6 +175,8 @@ def main(action, city='Toronto', switch='on'):
         print(json.dumps(dict(mode='offline',guard=False)))
         return
     info=inspect()
+    if address and info['mode']=='online':
+        info['ip']=address
     info['guard']=guarded()
     print(json.dumps(info),flush=True)
 

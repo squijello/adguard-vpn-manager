@@ -45,3 +45,12 @@ class TestManager(unittest.TestCase):
     def test_single_transaction(self,run):
         b.guard(False)
         run.assert_called_with('nft','-f','-',data='delete table inet avm_guard\n')
+
+    @patch.object(b,'run')
+    def test_public_ip(self,run):
+        run.return_value='192.0.2.1'
+        self.assertEqual(b.public_ip(),'192.0.2.1')
+        self.assertIn('tun0',run.call_args.args)
+        run.return_value='<html>unavailable</html>'
+        with self.assertRaises(ValueError):
+            b.public_ip()

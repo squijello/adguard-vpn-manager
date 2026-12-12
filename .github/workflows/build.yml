@@ -6,7 +6,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
@@ -14,9 +14,11 @@ jobs:
           bash build.sh
           sudo apt-get update
           sudo apt-get install -y xvfb xauth ./dist/*.deb
+          sudo systemctl start avm.slice
+          python3 -c "import backend; print(backend.rules(''))" | sudo nft -c -f -
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           sudo apt-get remove -y adguard-vpn-manager
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: debian-package
           path: dist/
@@ -28,7 +30,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: debian-package
       - env:
