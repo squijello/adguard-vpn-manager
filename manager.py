@@ -34,7 +34,7 @@ class Window(Gtk.ApplicationWindow):
         self.set_default_size(360,440)
         self.set_border_width(22)
         self.set_icon_name('network-vpn')
-        self.connect('delete-event',self.hide_on_delete)
+        self.connect('delete-event', lambda window, event: window.hide_on_delete())
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14)
         self.add(self.panel)
         self.info={}
@@ -120,9 +120,37 @@ class Window(Gtk.ApplicationWindow):
             self.show_state(dict(mode='online',city='Toronto',guard=True,started=1))
             assert self.info['mode']=='external'
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
-            app.smoke_ok=True
-        finally:
+            self.last_command=0
+            self.smoke_actions=[]
+            self.execute=self.smoke_actions.append
+            self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+            self.close()
+            GLib.timeout_add(200,self.check_reopen,app,2)
+        except Exception:
             app.quit()
+            raise
+        return False
+
+    def check_reopen(self,app,remaining):
+        try:
+            assert not self.get_visible()
+            assert app.get_windows()==[self]
+            assert self.tray.get_status()==Tray.IndicatorStatus.ACTIVE
+            app.activate()
+            assert self.get_visible() and app.get_windows()==[self]
+            assert self.info['mode']=='online' and self.info['guard']
+            assert not self.smoke_actions
+            assert '192.0.2.1' in self.detail.get_text()
+            if remaining>1:
+                self.close()
+                GLib.timeout_add(200,self.check_reopen,app,remaining-1)
+                return False
+            print('Two window close and reopen cycles preserved the tray and connection display')
+            app.smoke_ok=True
+        except Exception:
+            app.quit()
+            raise
+        app.quit()
         return False
 
     def row(self,label,switch):
