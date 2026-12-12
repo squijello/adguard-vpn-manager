@@ -13,9 +13,13 @@ jobs:
           persist-credentials: false
       - run: |
           python3 -m unittest -v
+          sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
           bash build.sh
           sudo apt-get update
           sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
+          test "$(sudo stat -c '%a:%U' /var/lib/avm)" = 700:root
+          sudo install -d -m 775 /var/lib/avm/.local/share/adguardvpn-cli
+          sudo install -m 664 /dev/null /var/lib/avm/.local/share/adguardvpn-cli/adguardvpn-cli.conf
           pkaction --action-id io.github.squijello.avm.control --verbose | grep -F /usr/lib/avm/control
           sudo /usr/lib/avm/access allow
           sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
@@ -29,6 +33,9 @@ jobs:
           sudo /usr/lib/avm/access allow
           sudo apt-get install -y --reinstall ./dist/*.deb
           sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          test "$(sudo stat -c '%a:%U' /var/lib/avm/.local/share/adguardvpn-cli)" = 700:root
+          test "$(sudo stat -c '%a:%U' /var/lib/avm/.local/share/adguardvpn-cli/adguardvpn-cli.conf)" = 600:root
+          echo 'Existing manager profile permissions verified'
           sudo apt-get remove -y adguard-vpn-manager
           sudo test ! -e "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
           test ! -e /usr/bin/avm

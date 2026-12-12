@@ -228,7 +228,7 @@ test "$HOME" = /var/lib/avm
 test "$XDG_DATA_HOME" = /var/lib/avm/.local/share
 """)
             cli.chmod(0o700)
-            with patch.object(b,'CLI',str(cli)), patch.dict(b.os.environ,USER='desktop-user'), patch('builtins.print'):
+            with patch.object(b,'check_cli'), patch.object(b,'CLI',str(cli)), patch.dict(b.os.environ,USER='desktop-user'), patch('builtins.print'):
                 b.perform('update','Toronto','on')
 
 

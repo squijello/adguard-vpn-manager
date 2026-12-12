@@ -1,0 +1,24 @@
+# Road to 1.0
+
+Record the build, OS, CLI version and result for each test. Mark anything untested explicitly. Use a local console and avoid sensitive traffic during network transitions.
+
+## Laptop on Wi-Fi
+
+1. Leave the old VPN connected. Install the manager and review the proposed city and old login service. Cancel once and verify the existing setup is unaffected.
+2. Reopen, choose the city and approve disabling the old job. Verify the current tunnel stays up. If on standby, reboot, then open the manager manually. During this handoff ordinary internet is available.
+3. Authenticate through the browser. Connect with the guard on. Check the server, public IP, tunnel route, LAN access, OpenCloud and Tailscale. Verify local services on the home network.
+4. Switch between home Wi-Fi and a phone hotspot. Repeat with a temporary Wi-Fi outage and after suspend. Check live connectivity independently of the tray. Confirm the guard remains installed on tunnel loss. Use external observation for direct IPv4 and IPv6 leaks during these transitions. Record IPv6 as untested on IPv4-only networks.
+5. Test disconnect, reconnect, tray close and reopen, opt-in login startup and passwordless permission enrollment and revocation. Reboot and confirm a single manager starts.
+6. Keep the old installation until the replacement works. If reverting, turn off manager autostart, disconnect explicitly and quit the tray app before re-enabling the old login job.
+
+## Separate clean environment
+
+- Test first launch without the CLI, installer approval and cancellation, fresh login, sign-out, supported update, reboot and removal. Verify no credential or configuration data was imported.
+- Test an upgrade from Beta 2 with saved preferences, active guard and existing enrollment. Verify profile permissions, retained settings and CLI ownership. Test invalid paths, failed login and a second local account.
+- Verify the documented firewall limits, recovery and behavior on Tailscale restart. Investigate any traffic outside the stated exceptions.
+
+## Before publication
+
+- Review source, dependencies, vendor verification, all Git history, artifacts and Actions logs for private data. Choose a license and enable private security reporting.
+- Confirm project name and icon permissions before using vendor assets. Keep the unofficial disclosure.
+- Review the exact release candidate, package checksum and installation instructions. Publish only with owner approval.

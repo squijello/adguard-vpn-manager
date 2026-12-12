@@ -11,6 +11,7 @@ install -Dm755 backend.py "$root/usr/lib/avm/backend"
 install -Dm755 control.py "$root/usr/lib/avm/control"
 install -Dm755 access.py "$root/usr/lib/avm/access"
 install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/io.github.squijello.avm.policy"
+install -Dm644 onboarding.py "$root/usr/lib/avm/onboarding.py"
 install -Dm755 manager.py "$root/usr/bin/avm"
 app_id=io.github.squijello.VpnManager
 for icon in icons/avm*.svg; do
@@ -56,7 +57,7 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop avm.slice
 fi
 REMOVE
-printf '#!/bin/sh\nset -e\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; fi\n' > "$root/DEBIAN/postinst"
+printf '#!/bin/sh\nset -e\n/usr/lib/avm/backend secure-profile\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; fi\n' > "$root/DEBIAN/postinst"
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 file="adguard-vpn-manager_$version"_all.deb
 dpkg-deb --root-owner-group --build "$root" "dist/$file"

@@ -2,6 +2,8 @@
 """Privileged operations. Arguments are validated even when invoked from the GUI."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import hashlib
+import stat
 import fcntl
 import json
 import ipaddress
@@ -19,10 +21,80 @@ UNIT = 'avm-tunnel.service'
 # The privileged helper runs as root. AdGuard's installer checks USER under set -u.
 ENV = dict(USER='root', LOGNAME='root', PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME=str(ROOT),
            XDG_DATA_HOME=str(ROOT / '.local/share'), LC_ALL='C.UTF-8')
-INSTALL = 'https://raw.githubusercontent.com/AdguardTeam/AdGuardVPNCLI/master/scripts/release/install.sh'
+INSTALL = 'https://raw.githubusercontent.com/AdguardTeam/AdGuardVPNCLI/ec31dc136b755184ec84c3adcd7ec58aa70d6fe0/scripts/release/install.sh'
+
+
+INSTALL_SHA256 = '66a1e4729697e89f84bf699818215365fbe17862c7e961282143ce59d160afe9'
+
+
+def secure_profile():
+    """Only touch known manager paths. Never follow links or visit user homes."""
+    os.umask(0o077)
+    ROOT.mkdir(mode=0o700,exist_ok=True)
+    folder = ROOT
+    for name in ('', '.local', 'share', 'adguardvpn-cli'):
+        folder = folder / name
+        try:
+            st = folder.lstat()
+        except FileNotFoundError:
+            return
+        if st.st_uid != 0 or not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError(f'Unsafe manager directory: {folder}')
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            folder.chmod(0o700)
+    for name in ('adguardvpn-cli.conf', 'app.log', 'tunnel.log', 'vpn.pid',
+                 'cache_selector.dat', 'cache_selector_config.dat'):
+        file = folder / name
+        try:
+            st = file.lstat()
+        except FileNotFoundError:
+            continue
+        if st.st_uid != 0 or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise RuntimeError(f'Unsafe manager file: {file}')
+        if stat.S_IMODE(st.st_mode) != 0o600:
+            file.chmod(0o600)
+
+
+def trusted_path(path):
+    """Check each path component, including parents of a symlink target."""
+    for part in (*reversed(path.parents), path):
+        st = part.lstat()
+        if st.st_uid or (not stat.S_ISLNK(st.st_mode) and st.st_mode & 0o022):
+            raise RuntimeError(f'Administrator ownership and restricted writes required for {part}')
+        if stat.S_ISLNK(st.st_mode):
+            if part != path:
+                raise RuntimeError(f'Unexpected directory link: {part}')
+            target = part.readlink()
+            if not target.is_absolute():
+                target = part.parent / target
+            if '..' in target.parts or target.is_symlink():
+                raise RuntimeError(f'Unsupported CLI link: {part}')
+            trusted_path(target)
+
+
+def check_cli():
+    binary = Path(CLI)
+    trusted_path(binary)
+    if not binary.is_file() or not os.access(binary,os.X_OK):
+        raise RuntimeError('AdGuard CLI is not executable.')
+
+
+def install_cli():
+    trusted_path(Path(CLI).parent)
+    trusted_path(Path('/opt'))
+    if Path('/opt/adguardvpn_cli').exists() or Path('/opt/adguardvpn_cli').is_symlink():
+        raise RuntimeError('An existing /opt/adguardvpn_cli installation needs administrator review.')
+    script = sp.run(['curl','-q','-fsS','--proto','=https',INSTALL],env=ENV,
+                    capture_output=True,timeout=30,check=True).stdout
+    if hashlib.sha256(script).hexdigest() != INSTALL_SHA256:
+        raise RuntimeError('Installer checksum mismatch. Nothing was executed.')
+    run('sh','-s','--','-v','-o','/usr/local/bin','-a','y',data=script.decode(),timeout=180)
+    check_cli()
 
 
 def run(*args, check=True, data=None, timeout=25, merge=False):
+    if args[0] == CLI:
+        check_cli()
     p = sp.run(args, input=data, stdout=sp.PIPE, stderr=sp.STDOUT if merge else sp.PIPE, text=True, env=ENV, timeout=timeout)
     if check and p.returncode:
         raise RuntimeError((p.stderr or p.stdout or f'{args[0]} failed').strip()[-500:])
@@ -187,7 +259,7 @@ def snapshot(cache=None):
     external = (Path('/sys/class/net/tun0').exists() and
                 run('systemctl','is-active',UNIT,check=False) != 'active')
     if legacy or external:
-        detail = ('Existing VPN firewall detected.' if legacy else 'Another service owns tun0.')
+        detail = ('Old VPN firewall detected. If you disabled its login service, restart to finish switching.' if legacy else 'Disconnect the other VPN using tun0 to continue.')
         return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
     if active and not Path('/sys/class/net/tun0').exists():
         return dict(mode='error', guard=True, error='Tunnel unavailable. Direct internet is blocked.')
@@ -276,8 +348,7 @@ def verify_connection():
 def main(action, city='Toronto', switch='on'):
     if os.geteuid() or switch not in ('on','off'):
         raise ValueError('Administrator authorization and a valid switch are required.')
-    os.umask(0o077)
-    ROOT.mkdir(mode=0o700,exist_ok=True)
+    secure_profile()
     os.chdir(ROOT)
     with open('lock','a') as lock, open('command.lock','a') as command:
         if action=='watch':
@@ -411,11 +482,11 @@ def perform(action, city, switch):
         if guarded() or Path('/sys/class/net/tun0').exists():
             raise RuntimeError('Disconnect first. This operation uses your regular Internet connection.')
         if action=='install':
-            if Path(CLI).exists():
+            if Path(CLI).exists() or Path(CLI).is_symlink():
                 raise RuntimeError('CLI already installed')
-            script=run('curl','-q','-fsS','--proto','=https',INSTALL)
-            run('sh','-s','--','-v','-o','/usr/local/bin','-a','y',data=script,timeout=180)
+            install_cli()
         elif action=='login':
+            check_cli()
             with sp.Popen([CLI,'login'],env=ENV,stdout=sp.PIPE,stdin=sp.PIPE,
                           stderr=sp.STDOUT,text=True) as proc:
                 for line in proc.stdout:
@@ -439,7 +510,15 @@ def perform(action, city, switch):
 
 if __name__=='__main__':
     try:
+        if sys.argv[1:]==['secure-profile']:
+            secure_profile()
+            sys.exit(0)
+        if sys.argv[1:]==['stop']:
+            check_cli()
+            os.execve(CLI,[CLI,'disconnect'],ENV)
         if sys.argv[1:]==['launch']:
+            secure_profile()
+            check_cli()
             os.execve(CLI,[CLI,'connect','-4','-l',location((ROOT/'city').read_text().strip()),'-y'],ENV)
         main(*sys.argv[1:])
     except Exception as exc:

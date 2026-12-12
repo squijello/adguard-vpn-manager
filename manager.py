@@ -6,6 +6,10 @@ import sys
 import threading
 import time
 import gi
+
+# avm runs with Python isolated mode. Only load the packaged desktop module.
+sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'lib/avm'))
+import onboarding
 gi.require_version('Gtk','3.0')
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
@@ -39,12 +43,17 @@ class Window(Gtk.ApplicationWindow):
         self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
-        self.add(self.panel)
+        self.stack=Gtk.Stack()
+        self.stack.set_homogeneous(False)
+        self.stack.add_named(self.panel,'main')
+        self.add(self.stack)
+        self.stack.show()
         self.info={}
         self.last_command=0
         self.busy=False
         self.auto='--login' in sys.argv
-        prefs=json.loads(PREFS.read_text()) if PREFS.exists() else {}
+        smoke='--smoke' in sys.argv
+        prefs={'city':'Toronto','guard':True} if smoke else onboarding.preferences(PREFS,AUTO)
         self.icon=Gtk.Image.new_from_icon_name(APP_ID,Gtk.IconSize.DIALOG)
         self.icon.set_pixel_size(60)
         self.title_label=Gtk.Label()
@@ -73,10 +82,10 @@ class Window(Gtk.ApplicationWindow):
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
         box.set_margin_top(10)
         settings.add(box)
-        self.city=Gtk.Entry(text=prefs.get('city','Toronto'),placeholder_text='City for next connection')
+        self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='City for next connection')
         box.add(Gtk.Label(label='City for next connection',xalign=0))
         box.add(self.city)
-        self.city.connect('changed',self.save)
+        self.city_signal=self.city.connect('changed',self.city_changed)
         self.logout=Gtk.Button(label='Sign out')
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
         access=Gtk.Button(label='Passwordless controls…')
@@ -85,7 +94,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 2')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 3')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -103,10 +112,82 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
         # Realize the contents without mapping a window at graphical login.
         self.panel.show_all()
-        if '--smoke' in sys.argv:
+        if smoke:
             GLib.idle_add(self.smoke,app)
-        else:
+        elif prefs:
             worker(self.watch)
+        else:
+            self.auto=False
+            self.setup_page()
+
+    def setup_page(self):
+        page=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
+        self.stack.add_named(page,'setup')
+        def explain(text):
+            page.add(Gtk.Label(label=text,xalign=0,wrap=True,max_width_chars=38))
+        heading=Gtk.Label(xalign=0)
+        heading.set_markup('<span size="large" weight="bold">Set up your VPN</span>')
+        page.add(heading)
+        if onboarding.CLI.is_file():
+            explain('AdGuard CLI detected. The manager will reuse it and check its own sign-in.')
+        else:
+            explain('You can install AdGuard CLI after setup. Installation requires administrator approval.')
+        old_profile=Path(GLib.get_user_data_dir())/'adguardvpn-cli'
+        if old_profile.is_dir():
+            explain('Your existing personal profile stays separate. Sign in again when prompted.')
+        explain('Choose a server city. The VPN and its account are shared on this computer. The kill switch starts enabled.')
+        self.destination=Gtk.Entry(placeholder_text='Server city, for example Toronto')
+        self.destination.set_max_length(63)
+        self.destination.set_text(onboarding.legacy_city(Path('/usr/local/bin/vpn-on')))
+        page.add(self.destination)
+        self.retire=Gtk.CheckButton(label='Disable previous VPN login service')
+        self.retire.set_no_show_all(True)
+        page.add(self.retire)
+        self.notice=Gtk.Label(xalign=0,wrap=True,max_width_chars=38)
+        page.add(self.notice)
+        self.next=Gtk.Button(label='Continue',height_request=42)
+        self.next.get_style_context().add_class('suggested-action')
+        self.next.connect('clicked',self.finish_setup)
+        page.add(self.next)
+        page.show_all()
+        self.stack.set_visible_child_name('setup')
+        self.detect_startup()
+
+    def detect_startup(self):
+        try:
+            enabled=onboarding.startup_enabled(CONFIG)
+        except (OSError,sp.SubprocessError,RuntimeError) as exc:
+            self.notice.set_text(str(exc))
+            return None
+        self.retire.set_visible(enabled)
+        if enabled:
+            self.notice.set_text('To continue, disable the old startup job. Your current connection stays active. Restart the computer to end the old session. No scripts or credentials will be deleted.')
+        else:
+            self.notice.set_text('You can enable automatic connection and passwordless controls later.')
+        return enabled
+
+    def finish_setup(self,*_):
+        city=self.destination.get_text().strip()
+        enabled=self.detect_startup()
+        if enabled is None:
+            return
+        if enabled and not self.retire.get_active():
+            self.notice.set_text('Select the checkbox to disable the old startup job, or quit from the tray to keep your setup.')
+            return
+        if not onboarding.valid_city(city):
+            self.notice.set_text('Enter the server city in English, for example Toronto or New York.')
+            return
+        try:
+            if enabled:
+                onboarding.disable_startup(CONFIG)
+            with self.city.handler_block(self.city_signal):
+                self.city.set_text(city)
+            self.save()
+        except (OSError,sp.SubprocessError,RuntimeError) as exc:
+            self.notice.set_text(str(exc))
+            return
+        self.stack.set_visible_child_name('main')
+        worker(self.watch)
 
     def smoke(self,app):
         try:
@@ -118,6 +199,14 @@ class Window(Gtk.ApplicationWindow):
             for suffix in ('','-online','-offline','-alert','-tray-online','-tray-offline','-tray-alert'):
                 assert theme.load_icon(APP_ID+suffix,22,0)
             print('Launcher, icon names, tray assets and non-selectable status verified')
+            if not self.auto:
+                self.setup_page()
+                assert self.stack.get_visible_child_name()=='setup'
+                self.destination.set_text('')
+                self.finish_setup()
+                assert self.stack.get_visible_child_name()=='setup'
+                self.stack.set_visible_child_name('main')
+                print('First-run setup and empty city validation passed')
             if self.auto:
                 assert not self.get_visible()
                 actions=[]
@@ -196,9 +285,18 @@ class Window(Gtk.ApplicationWindow):
         row.add(switch)
         self.panel.add(row)
 
+    def city_changed(self,*_):
+        valid=onboarding.valid_city(self.city.get_text())
+        self.city.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,None if valid else 'dialog-warning-symbolic')
+        if valid:
+            self.save()
+
     def save(self,*_):
         PREFS.parent.mkdir(parents=True,exist_ok=True)
-        PREFS.write_text(json.dumps(dict(city=self.city.get_text(),guard=self.prefer_guard)))
+        city=self.city.get_text()
+        if not onboarding.valid_city(city):
+            city=onboarding.preferences(PREFS,AUTO).get('city','')
+        PREFS.write_text(json.dumps(dict(city=city,guard=self.prefer_guard)))
 
     def manage_access(self,*_):
         dialog=Gtk.MessageDialog(transient_for=self,modal=True,text='Passwordless VPN controls')
@@ -234,6 +332,11 @@ class Window(Gtk.ApplicationWindow):
 
     def primary_clicked(self,*_):
         action=self.action
+        if action in ('on','login') and not onboarding.valid_city(self.city.get_text()):
+            self.settings.set_expanded(True)
+            self.city.grab_focus()
+            self.detail.set_text('Enter a valid server city in Settings.')
+            return
         if action=='install' and not self.confirm('Install AdGuard VPN CLI?',
                 'Download and run AdGuard’s official installer as administrator. The CLI is shared across this computer.',
                 'Install'):
@@ -278,6 +381,10 @@ class Window(Gtk.ApplicationWindow):
             'offline':('Disconnected','on','Connect'),
             'error':('Status unknown','status','Check status')}[mode]
         detail=info.get('error','')
+        if mode=='login':
+            detail='Sign in through your browser to use the manager profile.'
+        elif mode=='install':
+            detail='Install the AdGuard CLI to get started.'
         if online:
             pending=info.get('metadata') in ('timeout','pending')
             city=info['city'].title() or ('' if pending else 'Location unconfirmed')
@@ -382,8 +489,7 @@ class Window(Gtk.ApplicationWindow):
             dialog.destroy()
         else:
             self.show_state(info)
-            if action=='login' and info['mode']=='offline':
-                self.execute('on')
+
 
 
 app=Gtk.Application(application_id=APP_ID)

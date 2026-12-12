@@ -4,11 +4,12 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+UMask=0077
 RemainAfterExit=yes
 Slice=avm.slice
 WorkingDirectory=/var/lib/avm
 Environment=HOME=/var/lib/avm XDG_DATA_HOME=/var/lib/avm/.local/share
 ExecStart=/usr/lib/avm/backend launch
-ExecStop=/usr/local/bin/adguardvpn-cli disconnect
+ExecStop=/usr/lib/avm/backend stop
 TimeoutStartSec=50
 TimeoutStopSec=20
