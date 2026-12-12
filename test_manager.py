@@ -157,3 +157,55 @@ class TestManager(unittest.TestCase):
 
     def test_stderr_capture(self):
         self.assertEqual(b.run('/bin/sh','-c','echo test >&2',merge=True),'test')
+
+
+class TestConcurrency(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        def handle(name):
+            file = open(b.Path(folder.name)/name,'a')
+            self.addCleanup(file.close)
+            return file
+        self.monitor = handle('lock')
+        self.lock = handle('lock')
+        self.command = handle('command.lock')
+        self.other = handle('command.lock')
+
+    def test_click_during_refresh(self):
+        import threading
+        for action in ('guard','off'):
+            with self.subTest(action=action), patch.object(b,'run') as run, patch.object(b,'guard') as guard, patch.object(b,'inspect',return_value={}), patch.object(b,'guarded',return_value=False), patch('builtins.print'):
+                self.assertTrue(b.try_lock(self.monitor))
+                timer=threading.Timer(.12,b.fcntl.flock,args=(self.monitor,b.fcntl.LOCK_UN))
+                timer.start()
+                try:
+                    with b.foreground(self.lock,self.command,timeout=2):
+                        b.perform(action,'Toronto','off')
+                    guard.assert_called_once_with(False)
+                    if action=='off':
+                        run.assert_called_once_with('systemctl','stop',b.UNIT,timeout=70)
+                finally:
+                    timer.join()
+
+    def test_command_excludes_monitor_and_duplicate(self):
+        with b.foreground(self.lock,self.command):
+            self.assertIsNone(b.poll_snapshot(self.monitor))
+            with self.assertRaisesRegex(RuntimeError,'Another VPN command'):
+                with b.foreground(self.monitor,self.other):
+                    self.fail('overlapping command')
+
+    def test_timeout_releases_reservation(self):
+        self.assertTrue(b.try_lock(self.monitor))
+        with self.assertRaisesRegex(RuntimeError,'No change was made'):
+            with b.foreground(self.lock,self.command,timeout=0):
+                self.fail('monitor lock bypassed')
+        self.assertTrue(b.try_lock(self.other))
+
+    def test_failed_monitor_releases_both_locks(self):
+        with patch.object(b,'snapshot',side_effect=RuntimeError('CLI failure')):
+            with self.assertRaisesRegex(RuntimeError,'CLI failure'):
+                b.poll_snapshot(self.monitor)
+        with b.foreground(self.lock,self.command,timeout=0):
+            pass

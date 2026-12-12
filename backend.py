@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Privileged operations. Arguments are validated even when invoked from the GUI."""
+from contextlib import contextmanager
 import fcntl
 import json
 import ipaddress
@@ -201,38 +202,75 @@ def main(action, city='Toronto', switch='on'):
     os.umask(0o077)
     ROOT.mkdir(mode=0o700,exist_ok=True)
     os.chdir(ROOT)
-    lock = open('lock','w')
-    if action=='watch':
-        last_city=None
-        address=None
-        while True:
-            try:
-                try:
-                    fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    time.sleep(1)
-                    continue
-                try:
-                    info=snapshot()
-                finally:
-                    fcntl.flock(lock,fcntl.LOCK_UN)
-                if info['mode']=='online':
-                    if last_city!=info['city']:
-                        address=public_ip()
-                        last_city=info['city']
-                    info['ip']=address
-                else:
-                    last_city=None
-                print(json.dumps(info),flush=True)
-            except BrokenPipeError:
-                return
-            except Exception as exc:
-                print(json.dumps(dict(mode='error',error=str(exc),guard=guarded())),flush=True)
-            time.sleep(8)
+    with open('lock','a') as lock, open('command.lock','a') as command:
+        if action=='watch':
+            return watch(lock)
+        with foreground(lock, command):
+            return perform(action, city, switch)
+
+
+def try_lock(file):
     try:
-        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
     except BlockingIOError:
-        raise RuntimeError('VPN Manager is already checking or changing the connection.') from None
+        return False
+
+
+@contextmanager
+def foreground(lock, command, timeout=30):
+    # Reserve the next turn. A second click must never run later by surprise.
+    if not try_lock(command):
+        raise RuntimeError('Another VPN command is running. No change was made.')
+    try:
+        deadline = time.monotonic() + timeout
+        while not try_lock(lock):
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Status check did not finish. No change was made.')
+            time.sleep(.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    finally:
+        fcntl.flock(command, fcntl.LOCK_UN)
+
+
+def poll_snapshot(lock):
+    if not try_lock(lock):
+        return None
+    try:
+        return snapshot()
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def watch(lock):
+    last_city = None
+    while True:
+        started = time.monotonic_ns()
+        try:
+            info = poll_snapshot(lock)
+            if info is None:
+                time.sleep(1)
+                continue
+            if info['mode']=='online':
+                if last_city!=info['city']:
+                    address=public_ip()
+                    last_city=info['city']
+                info['ip']=address
+            else:
+                last_city=None
+        except Exception as exc:
+            info=dict(mode='error',error=str(exc),guard=guarded())
+        try:
+            print(json.dumps(dict(info, started=started)),flush=True)
+        except BrokenPipeError:
+            return
+        time.sleep(8)
+
+
+def perform(action, city, switch):
     if action=='status':
         print(json.dumps(snapshot()),flush=True)
         return

@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import threading
+import time
 import gi
 gi.require_version('Gtk','3.0')
 gi.require_version('AyatanaAppIndicator3','0.1')
@@ -29,6 +30,7 @@ class Window(Gtk.ApplicationWindow):
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=14)
         self.add(self.panel)
         self.info={}
+        self.last_command=0
         self.busy=False
         self.auto='--login' in sys.argv
         prefs=json.loads(PREFS.read_text()) if PREFS.exists() else {}
@@ -78,6 +80,9 @@ class Window(Gtk.ApplicationWindow):
             for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
+            self.last_command=2
+            self.show_state(dict(mode='online',city='Toronto',guard=True,started=1))
+            assert self.info['mode']=='external'
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             app.smoke_ok=True
             GLib.idle_add(app.quit)
@@ -114,9 +119,10 @@ class Window(Gtk.ApplicationWindow):
         GLib.idle_add(self.show_state,dict(mode='error',error='Monitoring stopped. Reopen the app to retry.'))
 
     def show_state(self,info):
-        if self.busy:
+        if self.busy or info.get('started',self.last_command)<self.last_command:
             return
-        self.info=info
+        self.info=info.copy()
+        self.info.pop("started",None)
         mode=info['mode']
         online=mode=='online'
         guard=info.get('guard')
@@ -147,7 +153,8 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_icon_full(icon,title)
         self.logout.set_sensitive(mode=='offline' and not guard)
         self.update.set_visible(bool(info.get('update')))
-        self.update.set_label('Update CLI to '+info.get('update',''))
+        prefix='Disconnect to update CLI to ' if online else 'Update CLI to '
+        self.update.set_label(prefix+info.get('update',''))
         self.update.set_sensitive(mode=='offline' and not guard)
         if self.auto:
             self.auto=False
@@ -157,6 +164,7 @@ class Window(Gtk.ApplicationWindow):
     def execute(self,action):
         if self.busy:
             return
+        self.last_command=time.monotonic_ns()
         self.busy=True
         self.panel.set_sensitive(False)
         self.detail.set_text('Waiting for authorization or AdGuard…')
@@ -182,6 +190,7 @@ class Window(Gtk.ApplicationWindow):
         return False
 
     def done(self,action,info,error):
+        self.last_command=time.monotonic_ns()
         self.busy=False
         self.panel.set_sensitive(True)
         if action=='guard':
@@ -191,7 +200,10 @@ class Window(Gtk.ApplicationWindow):
             else:
                 self.save()
         if error:
-            self.show_state(dict(mode='error',error='Check firewall status before browsing.'))
+            if error.endswith('No change was made.') and self.info:
+                self.show_state(self.info)
+            else:
+                self.show_state(dict(mode='error',error='Check firewall status before browsing.'))
             dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.ERROR,
                                      buttons=Gtk.ButtonsType.CLOSE,text='VPN operation failed')
             dialog.format_secondary_text(error)
