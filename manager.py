@@ -38,7 +38,10 @@ def worker(fn,*args):
 class Window(Gtk.ApplicationWindow):
     def __init__(self,app):
         super().__init__(application=app,title='AdGuard VPN Manager')
-        self.set_default_size(352,-1)
+        # Fit the visible page, even after a hidden refresh. Do not combine
+        # content sizing with the expander's relative window resize requests.
+        self.set_resizable(False)
+        self.set_size_request(352,-1)
         self.set_border_width(20)
         self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
@@ -76,7 +79,6 @@ class Window(Gtk.ApplicationWindow):
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
         settings=Gtk.Expander(label='Settings')
-        settings.set_resize_toplevel(True)
         self.settings=settings
         self.panel.add(settings)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
@@ -94,7 +96,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 3')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 4')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -233,9 +235,6 @@ class Window(Gtk.ApplicationWindow):
             assert self.info['mode']=='external'
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             self.last_command=0
-            self.settings.set_expanded(True)
-            assert self.settings.get_resize_toplevel()
-            self.settings.set_expanded(False)
             self.show_state(dict(mode='offline',guard=False,update='1.8.3'))
             assert self.update.get_visible() and self.update.get_sensitive()
             self.show_state(dict(mode='online',guard=False,city='Toronto',update='1.8.3'))
@@ -250,8 +249,43 @@ class Window(Gtk.ApplicationWindow):
             self.execute=self.smoke_actions.append
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
             assert self.icon.get_icon_name()[0]==APP_ID+'-online' and self.kill.get_active()
-            self.close()
-            GLib.timeout_add(200,self.check_reopen,app,2)
+            GLib.timeout_add(300,self.check_layout,app,0)
+        except Exception:
+            app.quit()
+            raise
+        return False
+
+    def check_layout(self,app,step):
+        # Wait for actual GTK allocations between changes, including tray restore.
+        try:
+            height=self.get_size()[1]
+            if step==0:
+                self.compact_height=height
+                self.settings.set_expanded(True)
+            elif step==1:
+                assert self.settings.get_expanded() and height>self.compact_height
+                self.settings.set_expanded(False)
+            elif step==2:
+                assert height==self.compact_height, (height,self.compact_height)
+                self.show_state(dict(mode='error',guard=True,error='Checking the network. '*10))
+            elif step==3:
+                assert height>self.compact_height
+                self.hide()
+                self.show_state(dict(mode='online',city='',guard=True,metadata='pending',ip='192.0.2.1'))
+            elif step==4:
+                assert not self.get_visible()
+                app.activate()
+            elif step==5:
+                self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+            else:
+                assert not self.settings.get_expanded()
+                assert height==self.compact_height, (height,self.compact_height)
+                assert not self.smoke_actions
+                print('Compact height restored after expansion, background update and tray reopen',height)
+                self.close()
+                GLib.timeout_add(200,self.check_reopen,app,2)
+                return False
+            GLib.timeout_add(300,self.check_layout,app,step+1)
         except Exception:
             app.quit()
             raise
