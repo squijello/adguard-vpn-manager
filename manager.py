@@ -46,7 +46,7 @@ class Window(Gtk.ApplicationWindow):
         self.start=Gtk.Switch(active=AUTO.exists())
         self.row('Kill switch',self.kill)
         self.row('Connect at login',self.start)
-        self.kill.connect('notify::active',self.change_guard)
+        self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
         settings=Gtk.Expander(label='Settings')
         self.panel.add(settings)
@@ -100,9 +100,10 @@ class Window(Gtk.ApplicationWindow):
             AUTO.unlink(missing_ok=True)
 
     def change_guard(self,*_):
-        self.save()
         if self.info.get('mode')=='online':
             self.execute('guard')
+        else:
+            self.save()
 
     def watch(self):
         with sp.Popen(HELPER+['watch'],stdout=sp.PIPE,text=True) as proc:
@@ -146,7 +147,7 @@ class Window(Gtk.ApplicationWindow):
         if self.auto:
             self.auto=False
             if action=='on':
-                self.execute('on')
+                self.execute('autoconnect')
 
     def execute(self,action):
         if self.busy:
@@ -178,6 +179,12 @@ class Window(Gtk.ApplicationWindow):
     def done(self,action,info,error):
         self.busy=False
         self.panel.set_sensitive(True)
+        if action=='guard':
+            if error:
+                with self.kill.handler_block(self.guard_signal):
+                    self.kill.set_active(self.info['guard'])
+            else:
+                self.save()
         if error:
             self.show_state(dict(mode='error',error='Check firewall status before browsing.'))
             dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.ERROR,

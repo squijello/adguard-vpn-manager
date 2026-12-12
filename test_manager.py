@@ -36,7 +36,8 @@ class TestManager(unittest.TestCase):
     @patch.object(b.Path,'write_text')
     @patch.object(b,'guard')
     @patch.object(b,'run',side_effect=['',RuntimeError('no connection')])
-    def test_failure_keeps_guard(self,run,guard,*_):
+    @patch.object(b,'configure_profile')
+    def test_failure_keeps_guard(self,profile,run,guard,*_):
         with self.assertRaises(RuntimeError):
             b.connect('Toronto',True)
         guard.assert_called_once_with(True)
@@ -54,3 +55,31 @@ class TestManager(unittest.TestCase):
         run.return_value='<html>unavailable</html>'
         with self.assertRaises(ValueError):
             b.public_ip()
+
+    @patch.object(b,'run')
+    def test_profile(self,run):
+        config = ('Mode: tun\nTunnel routing mode: auto\nChange system DNS: off\n'
+                  'Crash reporting: off\nUpdate channel: RELEASE\nSend anonymized usage data: off')
+        run.side_effect=[config.replace('DNS: off','DNS: on'),'',config]
+        b.configure_profile()
+        run.assert_any_call(b.CLI,'config','set-change-system-dns','off')
+        self.assertEqual(run.call_count,3)
+        run.side_effect=[config.replace('usage data: off','usage data: on')]
+        with self.assertRaisesRegex(RuntimeError,'usage reporting'):
+            b.configure_profile()
+
+    @patch.object(b.time,'sleep')
+    @patch.object(b,'run')
+    def test_login_wait(self,run,sleep):
+        run.side_effect=['loaded','','default via router','activating','default via router','active']
+        b.wait_for_network()
+        self.assertEqual(sleep.call_count,2)
+        run.side_effect=['not-found','default via router']
+        b.wait_for_network()
+
+    @patch.object(b.time,'sleep')
+    @patch.object(b,'run',return_value='')
+    def test_login_timeout(self,run,sleep):
+        with self.assertRaisesRegex(RuntimeError,'skipped'):
+            b.wait_for_network()
+        self.assertEqual(sleep.call_count,30)

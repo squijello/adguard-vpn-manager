@@ -11,7 +11,7 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha1_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha2_all.deb
 
 Launch VPN Manager from Applications. Authorize the status monitor using PolicyKit. Operations can prompt separately. If needed, Install runs AdGuard's upstream release installer from GitHub as administrator over HTTPS. The installer is not pinned. Sign in using the browser. A successful login requests a connection to Toronto by default. Settings changes the next city. The switch saves a preference. The connection detail reports observed firewall table presence separately.
 
@@ -21,7 +21,7 @@ This package leaves legacy scripts and login units untouched. Do not run both ma
 
 The guard is enabled by default on connection. It installs an output drop policy before starting the tunnel and preserves it after a failed attempt once installed. A failure to install the policy cannot provide protection. The guard does not cover boot, initial authentication, intentional disconnect, or installation. Login startup is opt-in and may require authorization.
 
-The dedicated avm.slice permits direct traffic from the VPN service without reading historical endpoints. Other exceptions include loopback, tun0, tailscale0, the running tailscaled service, private/link-local and multicast destinations and DHCP. These exceptions allow local DNS and Tailscale traffic outside the VPN. Restarting tailscaled can require reconnecting. The manager assumes exclusive use of tun0. No DNS settings are imported. Connection validation uses api.ipify.org over tun0. No personal hostnames or IP addresses are needed.
+The dedicated avm.slice permits direct traffic from the VPN service without reading historical endpoints. Other exceptions include loopback, tun0, tailscale0, the running tailscaled service, private/link-local and multicast destinations and DHCP. These exceptions allow local DNS and Tailscale traffic outside the VPN. Restarting tailscaled can require reconnecting. The manager assumes exclusive use of tun0. The manager enforces TUN, automatic routing, unchanged system DNS, crash reports off and the release channel before connecting. It requires usage reporting to be off. It does not import the legacy profile. Automatic connection waits up to 30 seconds for a default IPv4 route and, when installed, active Tailscale. A timeout skips startup without installing a guard. Connection validation uses api.ipify.org over tun0. No personal hostnames or IP addresses are needed.
 
 ## Local recovery and removal
 

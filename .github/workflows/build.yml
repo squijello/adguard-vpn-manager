@@ -13,9 +13,10 @@ jobs:
           python3 -m unittest -v
           bash build.sh
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth ./dist/*.deb
+          sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
           sudo systemctl start avm.slice
           python3 -c "import backend; print(backend.rules(''))" | sudo nft -c -f -
+          sudo unshare --net bash test-network.sh
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           sudo apt-get remove -y adguard-vpn-manager
       - uses: actions/upload-artifact@v6

@@ -63,6 +63,8 @@ def guard(enable):
         run('systemctl', 'start', 'avm.slice')
         group = run('systemctl', 'show', 'tailscaled.service', '-p', 'ControlGroup',
                     '--value', check=False).lstrip('/')
+        if not group and run('systemctl', 'is-active', 'tailscaled.service', check=False)=='active':
+            raise RuntimeError('Active Tailscale service has no identifiable cgroup.')
         run('nft', '-f', '-', data=old + rules(group))
     elif old:
         run('nft', '-f', '-', data=old)
@@ -94,6 +96,46 @@ def public_ip():
     return str(ipaddress.IPv4Address(result))
 
 
+def configure_profile():
+    """Apply only documented options in the manager-owned profile."""
+    settings = (
+        ('Mode', 'tun', 'set-mode', 'TUN'),
+        ('Tunnel routing mode', 'auto', 'set-tun-routing-mode', 'AUTO'),
+        ('Change system DNS', 'off', 'set-change-system-dns', 'off'),
+        ('Crash reporting', 'off', 'send-reports', 'off'),
+        ('Update channel', 'release', 'set-update-channel', 'release'),
+    )
+
+    def read_config():
+        return {k.strip(): v.strip().lower() for line in run(CLI, 'config', 'show').splitlines()
+                if ':' in line for k, v in [line.split(':', 1)]}
+
+    current = read_config()
+    changed = False
+    for key, value, command, arg in settings:
+        if current.get(key) != value:
+            run(CLI, 'config', command, arg)
+            changed = True
+    if changed:
+        current = read_config()
+    for key, value, *_ in settings:
+        if current.get(key) != value:
+            raise RuntimeError(f'Could not verify {key}. Connection cancelled.')
+    if current.get('Send anonymized usage data') != 'off':
+        raise RuntimeError('Cannot verify that anonymous usage reporting is off. Check the manager CLI profile.')
+
+
+def wait_for_network():
+    installed = run('systemctl', 'show', 'tailscaled.service', '-p', 'LoadState', '--value')
+    for _ in range(30):
+        if run('ip', '-4', 'route', 'show', 'default') and (
+                installed == 'not-found' or
+                run('systemctl', 'is-active', 'tailscaled.service', check=False) == 'active'):
+            return
+        time.sleep(1)
+    raise RuntimeError('Network or Tailscale unavailable after 30 seconds. Automatic connection skipped.')
+
+
 def connect(city, kill):
     location(city)
     if Path('/sys/class/net/tun0').exists():
@@ -101,6 +143,7 @@ def connect(city, kill):
     if 'table inet adguard_killswitch' in run('nft','list','tables').splitlines():
         raise RuntimeError('Existing VPN firewall detected. Stop the legacy VPN first.')
     guard(kill)
+    configure_profile()
     (ROOT/'city').write_text(city+'\n')
     run('systemctl','restart',UNIT,timeout=65)
     for _ in range(20):
@@ -144,7 +187,9 @@ def main(action, city='Toronto', switch='on'):
     if action=='off':
         run('systemctl','stop',UNIT,timeout=70)
         guard(False)
-    elif action=='on':
+    elif action in ('on','autoconnect'):
+        if action=='autoconnect':
+            wait_for_network()
         address=connect(city,switch=='on')
     elif action=='guard':
         if switch=='on' and inspect()['mode']!='online':
