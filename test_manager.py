@@ -130,3 +130,30 @@ class TestManager(unittest.TestCase):
     def test_status_timeout(self,run,exists):
         with self.assertRaisesRegex(RuntimeError,'25 seconds'):
             b.inspect()
+
+    @patch.object(b.Path,'is_file',return_value=True)
+    @patch.object(b,'run')
+    def test_decorated_status(self,run,_):
+        run.side_effect=['Connected to \033[1mTORONTO\033[0m in TUN mode, running on tun0\n'
+                         'You can disconnect by running the CLI\n> AdGuard VPN v1.8.3 is now available',
+                         '1.1.1.1 dev tun0 table 880 src 172.16.219.2 uid 1000','active']
+        self.assertEqual(b.inspect(),dict(mode='online',city='TORONTO',update='1.8.3'))
+
+    @patch.object(b.time,'sleep')
+    @patch.object(b,'public_ip',return_value='192.0.2.1')
+    @patch.object(b,'inspect',side_effect=[b.TunnelPending('no route'),{'mode':'online'}])
+    def test_delayed_route(self,inspect,public,sleep):
+        self.assertEqual(b.verify_connection()['ip'],'192.0.2.1')
+        self.assertEqual(inspect.call_count,2)
+        public.assert_called_once()
+
+    @patch.object(b.time,'monotonic',side_effect=[0,11])
+    @patch.object(b,'public_ip')
+    @patch.object(b,'inspect',side_effect=b.TunnelPending('no route'))
+    def test_route_never_ready(self,inspect,public,clock):
+        with self.assertRaisesRegex(RuntimeError,'no route'):
+            b.verify_connection()
+        public.assert_not_called()
+
+    def test_stderr_capture(self):
+        self.assertEqual(b.run('/bin/sh','-c','echo test >&2',merge=True),'test')

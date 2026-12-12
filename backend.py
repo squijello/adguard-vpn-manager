@@ -19,8 +19,8 @@ ENV = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME=str(ROOT),
 INSTALL = 'https://raw.githubusercontent.com/AdguardTeam/AdGuardVPNCLI/master/scripts/release/install.sh'
 
 
-def run(*args, check=True, data=None, timeout=25):
-    p = sp.run(args, input=data, capture_output=True, text=True, env=ENV, timeout=timeout)
+def run(*args, check=True, data=None, timeout=25, merge=False):
+    p = sp.run(args, input=data, stdout=sp.PIPE, stderr=sp.STDOUT if merge else sp.PIPE, text=True, env=ENV, timeout=timeout)
     if check and p.returncode:
         raise RuntimeError((p.stderr or p.stdout or f'{args[0]} failed').strip()[-500:])
     return p.stdout.strip()
@@ -74,23 +74,34 @@ def routed():
     return bool(re.search(r'\bdev tun0\b', run('ip','-4','route','get','1.1.1.1', check=False)))
 
 
+class TunnelPending(RuntimeError):
+    pass
+
+
 def inspect():
     if not Path(CLI).is_file():
         return {'mode':'install'}
     try:
-        status = run(CLI, 'status', check=False, data='')
+        status = run(CLI, 'status', check=False, data='', merge=True)
     except sp.TimeoutExpired:
         raise RuntimeError('AdGuard did not answer the status check within 25 seconds.') from None
-    match = re.search(r'Connected to (.+?) in TUN mode, running on tun0\b', status)
+    status = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', status)
+    match = re.search(r'(?im)^[ \t]*Connected to (.+?) in TUN mode, running on tun0[ \t]*$', status)
     update = re.search(r'AdGuard VPN v([\d.]+) is now available', status)
-    if match and routed() and run('systemctl','is-active',UNIT,check=False)=='active':
+    if match:
+        if not routed():
+            raise TunnelPending('AdGuard reports a connection, but the manager IPv4 route is not on tun0.')
+        if run('systemctl','is-active',UNIT,check=False)!='active':
+            raise TunnelPending('The manager tunnel service is not active yet.')
         mode = 'online'
     elif 'not logged in' in status.lower() or 'please log in' in status.lower():
         mode = 'login'
     elif 'disconnected' in status.lower() or 'not connected' in status.lower():
         mode = 'offline'
+    elif not status.strip() or 'connecting' in status.lower():
+        raise TunnelPending('AdGuard has not returned a final connection state.')
     else:
-        raise RuntimeError('Unexpected CLI status or unverified tunnel route')
+        raise RuntimeError('Unrecognized AdGuard status. Check the manager profile in Terminal.')
     return dict(mode=mode, city=match[1] if match else '', update=update[1] if update else '')
 
 
@@ -163,11 +174,25 @@ def connect(city, kill):
     configure_profile()
     (ROOT/'city').write_text(city+'\n')
     run('systemctl','restart',UNIT,timeout=65)
-    for _ in range(20):
-        if routed() and inspect()['mode']=='online':
-            return public_ip()
+    return verify_connection()
+
+
+def verify_connection():
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            info = inspect()
+            if info['mode'] == 'online':
+                info['ip'] = public_ip()
+                return info
+            if info['mode'] != 'offline':
+                raise RuntimeError('AdGuard requires setup or sign-in.')
+            reason = 'AdGuard still reports disconnected.'
+        except TunnelPending as exc:
+            reason = str(exc)
+        if time.monotonic() >= deadline:
+            raise RuntimeError(reason)
         time.sleep(.5)
-    raise RuntimeError('AdGuard did not establish a verified tun0 route.')
 
 
 def main(action, city='Toronto', switch='on'):
@@ -213,14 +238,14 @@ def main(action, city='Toronto', switch='on'):
         return
     if action=='launch':
         raise ValueError('Use the tunnel service')
-    address=None
+    info=None
     if action=='off':
         run('systemctl','stop',UNIT,timeout=70)
         guard(False)
     elif action in ('on','autoconnect'):
         if action=='autoconnect':
             wait_for_network()
-        address=connect(city,switch=='on')
+        info=connect(city,switch=='on')
     elif action=='guard':
         if switch=='on' and inspect()['mode']!='online':
             raise RuntimeError('Connect first')
@@ -249,9 +274,8 @@ def main(action, city='Toronto', switch='on'):
     if action=='off':
         print(json.dumps(dict(mode='offline',guard=False)))
         return
-    info=inspect()
-    if address and info['mode']=='online':
-        info['ip']=address
+    if info is None:
+        info=inspect()
     info['guard']=guarded()
     print(json.dumps(info),flush=True)
 
