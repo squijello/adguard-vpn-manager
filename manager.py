@@ -86,8 +86,33 @@ class Window(Gtk.ApplicationWindow):
         menu.show_all()
         self.tray.set_menu(menu)
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
-        self.show_all()
+        # Realize the contents without mapping a window at graphical login.
+        self.panel.show_all()
         if '--smoke' in sys.argv:
+            GLib.idle_add(self.smoke,app)
+        else:
+            worker(self.watch)
+
+    def smoke(self,app):
+        try:
+            if self.auto:
+                assert not self.get_visible()
+                actions=[]
+                self.execute=actions.append
+                self.show_state(dict(mode='offline',guard=False))
+                assert actions==['autoconnect'] and not self.get_visible()
+                self.done('autoconnect',dict(mode='online',city='Toronto',guard=True),None)
+                assert not self.get_visible()
+                app.activate()
+                assert self.get_visible() and len(app.get_windows())==1
+                for state in ('login','install','error','external'):
+                    self.hide()
+                    self.auto=True
+                    self.show_state(dict(mode=state,guard=False))
+                    assert self.get_visible()
+                print('Tray startup, manual activation and login attention checks passed')
+            else:
+                assert self.get_visible()
             for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
@@ -96,9 +121,9 @@ class Window(Gtk.ApplicationWindow):
             assert self.info['mode']=='external'
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             app.smoke_ok=True
-            GLib.idle_add(app.quit)
-        else:
-            worker(self.watch)
+        finally:
+            app.quit()
+        return False
 
     def row(self,label,switch):
         row=Gtk.Box()
@@ -186,6 +211,8 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             if action=='on':
                 self.execute('autoconnect')
+            elif not online or (self.kill.get_active() and not guard):
+                self.present()
 
     def execute(self,action):
         if self.busy:
@@ -219,6 +246,9 @@ class Window(Gtk.ApplicationWindow):
         self.last_command=time.monotonic_ns()
         self.busy=False
         self.panel.set_sensitive(True)
+        if action=='autoconnect' and (error or info['mode']!='online'
+                or (self.kill.get_active() and not info.get('guard'))):
+            self.present()
         if action in ('allow','revoke'):
             self.detail.set_text(error or 'Permission saved. Quit from the tray and reopen VPN Manager.')
             dialog=Gtk.MessageDialog(transient_for=self,modal=True,
@@ -251,8 +281,13 @@ class Window(Gtk.ApplicationWindow):
 
 app=Gtk.Application(application_id='io.github.squijello.VpnManager')
 def activate(app):
-    window=app.get_active_window() or Window(app)
-    window.present()
+    windows=app.get_windows()
+    if windows:
+        windows[0].present()
+    else:
+        window=Window(app)
+        if not window.auto:
+            window.present()
 app.connect('activate',activate)
 result=app.run(sys.argv[:1])
 if '--smoke' in sys.argv and not getattr(app,'smoke_ok',False):

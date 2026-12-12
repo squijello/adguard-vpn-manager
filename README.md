@@ -11,7 +11,7 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha8_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha9_all.deb
 
 Launch VPN Manager from Applications. Authorize the status monitor using PolicyKit. Operations can prompt separately. If needed, Install runs AdGuard's upstream release installer from GitHub as administrator over HTTPS. The installer is not pinned. Sign in using the browser. A successful login requests a connection to Toronto by default. Settings changes the next city. The switch saves a preference. The connection detail reports observed firewall table presence separately.
 
@@ -28,7 +28,7 @@ Choose one command. This permission persists across upgrades. Any program in the
 
 ## Network policy
 
-The guard is enabled by default on connection. It installs an output drop policy before starting the tunnel and preserves it after a failed attempt once installed. A failure to install the policy cannot provide protection. The guard does not cover boot, initial authentication, intentional disconnect, or installation. Login startup is opt-in. The status monitor and connection request can each prompt for administrator authorization. Existing passwordless rules for vpn-on do not authorize the new helper. Never grant blanket passwordless access to the helper or pkexec.
+The guard is enabled by default on connection. It installs an output drop policy before starting the tunnel and preserves it after a failed attempt once installed. A failure to install the policy cannot provide protection. The guard does not cover boot, initial authentication, intentional disconnect, or installation. Login startup is opt-in. The interface starts in the tray on login and opens if setup, sign-in or connection recovery needs attention. Launch VPN Manager from Applications or choose Open VPN Manager in the tray to show the existing window. The status monitor and connection request can each prompt for administrator authorization. Existing passwordless rules for vpn-on do not authorize the new helper. Never grant blanket passwordless access to the helper or pkexec.
 
 The dedicated avm.slice permits direct traffic from the VPN service without reading historical endpoints. Other exceptions include loopback, tun0, tailscale0, the running tailscaled service, private/link-local and multicast destinations and DHCP. These exceptions allow local DNS and Tailscale traffic outside the VPN. Restarting tailscaled can require reconnecting. The manager assumes exclusive use of tun0. The manager enforces TUN, automatic routing, unchanged system DNS, crash reports off and the release channel before connecting. Before starting the tunnel it also disables anonymized usage reporting. The manager targets the configuration fields and commands reported by CLI 1.7.12. Missing fields or a failed settings readback stop the connection. This check does not cover initial installation or sign-in. It does not import the legacy profile. Automatic connection waits up to 30 seconds for a default IPv4 route and, when installed, active Tailscale. A timeout skips startup without installing a guard. Connection validation uses api.ipify.org over tun0. No personal hostnames or IP addresses are needed.
 
