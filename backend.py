@@ -80,13 +80,59 @@ class TunnelPending(RuntimeError):
     pass
 
 
-def inspect():
+class StatusTimeout(RuntimeError):
+    pass
+
+
+def tunnel_key():
+    """Identify a live process in this unit and this instance of tun0."""
+    index = Path('/sys/class/net/tun0/ifindex')
+    if not index.exists() or run('systemctl','is-active',UNIT,check=False) != 'active':
+        return None
+    if not routed():
+        raise TunnelPending('The manager IPv4 route is not on tun0.')
+    group = Path('/sys/fs/cgroup/avm.slice') / UNIT / 'cgroup.procs'
+    try:
+        interface = index.read_text().strip()
+        processes = group.read_text().split()
+    except FileNotFoundError:
+        raise TunnelPending('The VPN interface or service group disappeared.') from None
+    for pid in processes:
+        try:
+            if Path('/proc',pid,'exe').samefile(CLI):
+                return interface, pid
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    raise TunnelPending('No live AdGuard process in the VPN service group.')
+
+
+def inspect(cache=None):
+    key = tunnel_key()
+    if key is None:
+        if cache is not None:
+            cache.clear()
+        return cli_status()
+    if cache is not None and cache.get('key') == key and time.monotonic() < cache['until']:
+        return cache['info'].copy()
+    try:
+        info = cli_status(timeout=3)
+    except StatusTimeout:
+        # A working data path can outlive an unresponsive metadata query.
+        info = dict(mode='online', city='', update='', metadata='timeout', ip=public_ip())
+    if info['mode'] != 'online' or tunnel_key() != key:
+        raise TunnelPending('Tunnel changed during verification. Checking again.')
+    if cache is not None:
+        cache.update(key=key, until=time.monotonic()+300, info=info.copy())
+    return info
+
+
+def cli_status(timeout=25):
     if not Path(CLI).is_file():
         return {'mode':'install'}
     try:
-        status = run(CLI, 'status', check=False, data='', merge=True)
+        status = run(CLI, 'status', check=False, data='', merge=True, timeout=timeout)
     except sp.TimeoutExpired:
-        raise RuntimeError('AdGuard did not answer the status check within 25 seconds.') from None
+        raise StatusTimeout(f'AdGuard did not answer the status check within {timeout} seconds.') from None
     status = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', status)
     match = re.search(r'(?im)^[ \t]*Connected to (.+?) in TUN mode, running on tun0[ \t]*$', status)
     update = re.search(r'AdGuard VPN v([\d.]+) is now available', status)
@@ -107,7 +153,7 @@ def inspect():
     return dict(mode=mode, city=match[1] if match else '', update=update[1] if update else '')
 
 
-def snapshot():
+def snapshot(cache=None):
     tables = run('nft', 'list', 'tables').splitlines()
     active = 'table '+TABLE in tables
     legacy = 'table inet adguard_killswitch' in tables
@@ -116,7 +162,7 @@ def snapshot():
     if legacy or external:
         detail = ('Existing VPN firewall detected.' if legacy else 'Another service owns tun0.')
         return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
-    return dict(inspect(), guard=active)
+    return dict(inspect(cache), guard=active)
 
 
 def public_ip():
@@ -185,7 +231,8 @@ def verify_connection():
         try:
             info = inspect()
             if info['mode'] == 'online':
-                info['ip'] = public_ip()
+                if 'ip' not in info:
+                    info['ip'] = public_ip()
                 return info
             if info['mode'] != 'offline':
                 raise RuntimeError('AdGuard requires setup or sign-in.')
@@ -237,31 +284,30 @@ def foreground(lock, command, timeout=30):
         fcntl.flock(command, fcntl.LOCK_UN)
 
 
-def poll_snapshot(lock):
+def poll_snapshot(lock, cache=None):
     if not try_lock(lock):
         return None
     try:
-        return snapshot()
+        return snapshot(cache)
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def watch(lock):
-    last_city = None
+    cache = {}
     while True:
         started = time.monotonic_ns()
         try:
-            info = poll_snapshot(lock)
+            info = poll_snapshot(lock, cache)
             if info is None:
                 time.sleep(1)
                 continue
-            if info['mode']=='online':
-                if last_city!=info['city']:
-                    address=public_ip()
-                    last_city=info['city']
-                info['ip']=address
-            else:
-                last_city=None
+            if info['mode']=='online' and 'ip' not in info:
+                info['ip']=public_ip()
+                if 'info' in cache:
+                    cache['info']['ip']=info['ip']
+            elif info['mode']!='online':
+                cache.clear()
         except Exception as exc:
             info=dict(mode='error',error=str(exc),guard=guarded())
         try:

@@ -116,6 +116,8 @@ class Window(Gtk.ApplicationWindow):
             for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
+            self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
+            assert 'Location unconfirmed' in self.detail.get_text() and self.action=='off'
             self.last_command=2
             self.show_state(dict(mode='online',city='Toronto',guard=True,started=1))
             assert self.info['mode']=='external'
@@ -214,7 +216,10 @@ class Window(Gtk.ApplicationWindow):
             'error':('Status unknown','status','Check status')}[mode]
         detail=info.get('error','')
         if online:
-            detail=info['city'].title()+(' · Kill switch active' if guard else ' · Kill switch off')
+            detail=info['city'].title() or 'Location unconfirmed'
+            detail+=' · Kill switch active' if guard else ' · Kill switch off'
+            if info.get('metadata')=='timeout':
+                detail+='\nAdGuard status timed out. Tunnel IP verified.'
             if info.get('ip'):
                 detail+='\n'+info['ip']
         elif guard and mode!='external':

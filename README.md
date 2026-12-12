@@ -11,7 +11,7 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha10_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha11_all.deb
 
 Launch VPN Manager from Applications. Authorize the status monitor using PolicyKit. Operations can prompt separately. If needed, Install runs AdGuard's upstream release installer from GitHub as administrator over HTTPS. The installer is not pinned. Sign in using the browser. A successful login requests a connection to Toronto by default. Settings changes the next city. The switch saves a preference. The connection detail reports observed firewall table presence separately.
 
@@ -51,3 +51,7 @@ Removal keeps the shared vendor CLI, profile and preferences. A user autostart f
 Push and pull request builds run unit tests, package the app, install it, exercise simulated UI states under Xvfb and remove it. A matching v-prefixed version tag also publishes the package and SHA-256 file. No live credentials belong in CI.
 
 Before deployment verify browser login, observed city and public IP, IPv4 and IPv6 routing, local and tailnet DNS and access, tray reopen, intentional disconnect, connection failure, unexpected tunnel loss, reboot and removal in a VM. Check for direct traffic from outside the tunnel using an independent network capture. Mock tests alone cannot establish these properties.
+
+## Monitoring a connected tunnel
+
+The tray rechecks the service, AdGuard executable in the unit cgroup, interface, IPv4 route and guard table on each poll. It reuses city, update and IP details for up to five minutes for the same interface index and process. A fresh status command bypasses that cache. When AdGuard's connected status query takes over three seconds, the manager requires a successful IPv4 probe bound to tun0 and rechecks the tunnel identity. The city remains unconfirmed and update information is withheld in this case. This is a point-in-time connectivity check, not a continuous leak test. Without a live managed tunnel, the normal CLI timeout still applies.

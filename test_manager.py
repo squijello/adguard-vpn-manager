@@ -22,15 +22,15 @@ class TestManager(unittest.TestCase):
     @patch.object(b,'run')
     def test_modes(self,run,_):
         run.return_value='You are not logged in'
-        self.assertEqual(b.inspect()['mode'],'login')
+        self.assertEqual(b.cli_status()['mode'],'login')
         run.return_value='You are disconnected'
-        self.assertEqual(b.inspect()['mode'],'offline')
+        self.assertEqual(b.cli_status()['mode'],'offline')
         connected='Connected to TORONTO in TUN mode, running on tun0'
         run.side_effect=[connected,'1.1.1.1 dev tun0 table 880','active']
-        self.assertEqual(b.inspect()['city'],'TORONTO')
+        self.assertEqual(b.cli_status()['city'],'TORONTO')
         run.side_effect=[connected,'1.1.1.1 dev eno1']
         with self.assertRaises(RuntimeError):
-            b.inspect()
+            b.cli_status()
 
     @patch.object(b.Path,'exists',return_value=False)
     @patch.object(b.Path,'write_text')
@@ -129,7 +129,7 @@ class TestManager(unittest.TestCase):
     @patch.object(b,'run',side_effect=b.sp.TimeoutExpired('status',25))
     def test_status_timeout(self,run,exists):
         with self.assertRaisesRegex(RuntimeError,'25 seconds'):
-            b.inspect()
+            b.cli_status()
 
     @patch.object(b.Path,'is_file',return_value=True)
     @patch.object(b,'run')
@@ -137,7 +137,7 @@ class TestManager(unittest.TestCase):
         run.side_effect=['Connected to \033[1mTORONTO\033[0m in TUN mode, running on tun0\n'
                          'You can disconnect by running the CLI\n> AdGuard VPN v1.8.3 is now available',
                          '1.1.1.1 dev tun0 table 880 src 172.16.219.2 uid 1000','active']
-        self.assertEqual(b.inspect(),dict(mode='online',city='TORONTO',update='1.8.3'))
+        self.assertEqual(b.cli_status(),dict(mode='online',city='TORONTO',update='1.8.3'))
 
     @patch.object(b.time,'sleep')
     @patch.object(b,'public_ip',return_value='192.0.2.1')
@@ -230,3 +230,55 @@ test "$XDG_DATA_HOME" = /var/lib/avm/.local/share
             cli.chmod(0o700)
             with patch.object(b,'CLI',str(cli)), patch.dict(b.os.environ,USER='desktop-user'), patch('builtins.print'):
                 b.perform('update','Toronto','on')
+
+
+class TestLiveStatus(unittest.TestCase):
+    @patch.object(b,'tunnel_key',return_value=('7','3501'))
+    @patch.object(b,'cli_status',side_effect=b.StatusTimeout('slow CLI'))
+    @patch.object(b,'public_ip',return_value='192.0.2.1')
+    def test_slow_cli_requires_real_probe(self,probe,cli,key):
+        cache={}
+        info=b.inspect(cache)
+        self.assertEqual(info,dict(mode='online',city='',update='',metadata='timeout',ip='192.0.2.1'))
+        self.assertEqual(b.inspect(cache),info)
+        cli.assert_called_once_with(timeout=3)
+        probe.assert_called_once()
+        self.assertEqual(key.call_count,3)
+        key.return_value=('8','3510')
+        probe.side_effect=RuntimeError('probe failed')
+        with self.assertRaisesRegex(RuntimeError,'probe failed'):
+            b.inspect(cache)
+
+    @patch.object(b,'tunnel_key',side_effect=[('7','3501'), None])
+    @patch.object(b,'cli_status',side_effect=b.StatusTimeout('slow CLI'))
+    @patch.object(b,'public_ip',return_value='192.0.2.1')
+    def test_drop_during_probe(self,*_):
+        with self.assertRaises(b.TunnelPending):
+            b.inspect({})
+
+    @patch.object(b,'tunnel_key',return_value=None)
+    @patch.object(b,'cli_status',side_effect=b.StatusTimeout('offline timeout'))
+    @patch.object(b,'public_ip')
+    def test_missing_tunnel_never_claims_online(self,probe,*_):
+        cache={'key':('7','3501')}
+        with self.assertRaises(b.StatusTimeout):
+            b.inspect(cache)
+        probe.assert_not_called()
+        self.assertEqual(cache,{})
+
+    @patch.object(b.Path,'exists',return_value=True)
+    @patch.object(b,'run',return_value='active')
+    @patch.object(b,'routed',return_value=True)
+    @patch.object(b.Path,'read_text',side_effect=['7','3501 8821','7','8821'])
+    @patch.object(b.Path,'samefile',side_effect=[True,False])
+    def test_live_unit_process(self,*_):
+        self.assertEqual(b.tunnel_key(),('7','3501'))
+        with self.assertRaisesRegex(b.TunnelPending,'No live AdGuard'):
+            b.tunnel_key()
+
+    @patch.object(b.Path,'exists',return_value=True)
+    @patch.object(b,'run',return_value='active')
+    @patch.object(b,'routed',return_value=False)
+    def test_missing_route_blocks_cached_result(self,*_):
+        with self.assertRaisesRegex(b.TunnelPending,'route'):
+            b.inspect({'key':('7','3501')})
