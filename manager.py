@@ -116,13 +116,13 @@ class Window(Gtk.ApplicationWindow):
             for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
-            self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
-            assert 'Location unconfirmed' in self.detail.get_text() and self.action=='off'
             self.last_command=2
             self.show_state(dict(mode='online',city='Toronto',guard=True,started=1))
             assert self.info['mode']=='external'
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             self.last_command=0
+            self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
+            assert 'Location unconfirmed' in self.detail.get_text() and self.action=='off'
             self.smoke_actions=[]
             self.execute=self.smoke_actions.append
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
