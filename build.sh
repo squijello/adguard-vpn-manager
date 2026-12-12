@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+version=$(cat VERSION)
+dpkg --validate-version "$version"
+mkdir -p dist
+root=$(mktemp -d)
+chmod 755 "$root"
+trap 'rm -rf "$root"' EXIT
+install -Dm755 backend.py "$root/usr/lib/avm/backend"
+install -Dm755 manager.py "$root/usr/bin/avm"
+install -Dm644 -t "$root/lib/systemd/system" avm.slice avm-tunnel.service
+mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
+cat > "$root/usr/share/applications/avm.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=VPN Manager
+Icon=network-vpn
+Exec=/usr/bin/avm
+Categories=Network;GTK;
+Terminal=false
+DESKTOP
+cat > "$root/DEBIAN/control" <<CONTROL
+Package: adguard-vpn-manager
+Version: $version
+Architecture: all
+Section: net
+Priority: optional
+Maintainer: VPN Manager contributors <squijello@users.noreply.github.com>
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, curl, ca-certificates, iproute2, nftables, systemd
+Description: Unofficial GTK desktop manager for AdGuard VPN CLI
+ Uses a dedicated systemd slice and optional nftables output filter.
+CONTROL
+cat > "$root/DEBIAN/prerm" <<'REMOVE'
+#!/bin/sh
+set -eu
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl stop avm-tunnel.service
+    tables=$(nft list tables)
+    if echo "$tables" | grep -Fxq 'table inet avm_guard'; then
+        nft delete table inet avm_guard
+    fi
+    systemctl stop avm.slice
+fi
+REMOVE
+printf '#!/bin/sh\nset -e\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; fi\n' > "$root/DEBIAN/postinst"
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
+file="adguard-vpn-manager_$version"_all.deb
+dpkg-deb --root-owner-group --build "$root" "dist/$file"
+cd dist
+dpkg-deb --contents "$file"
+sha256sum "$file" > SHA256SUMS
+sha256sum -c SHA256SUMS

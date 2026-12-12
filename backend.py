@@ -1,0 +1,174 @@
+#!/usr/bin/python3 -I
+"""Privileged operations. Arguments are validated even when invoked from the GUI."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import time
+
+ROOT = Path('/var/lib/avm')
+CLI = '/usr/local/bin/adguardvpn-cli'
+TABLE = 'inet avm_guard'
+UNIT = 'avm-tunnel.service'
+ENV = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME=str(ROOT),
+           XDG_DATA_HOME=str(ROOT / '.local/share'), LC_ALL='C.UTF-8')
+INSTALL = 'https://raw.githubusercontent.com/AdguardTeam/AdGuardVPNCLI/master/scripts/release/install.sh'
+
+
+def run(*args, check=True, data=None, timeout=25):
+    p = sp.run(args, input=data, capture_output=True, text=True, env=ENV, timeout=timeout)
+    if check and p.returncode:
+        raise RuntimeError((p.stderr or p.stdout or f'{args[0]} failed').strip()[-500:])
+    return p.stdout.strip()
+
+
+def location(value):
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 .,'()-]{0,62}", value):
+        raise ValueError('Enter a city name in English.')
+    return value
+
+
+def rules(tailscale):
+    extra = ''
+    if tailscale:
+        if not re.fullmatch(r'[\w.@/-]+', tailscale):
+            raise ValueError('Unexpected Tailscale service path')
+        extra = f'socket cgroupv2 level {tailscale.count("/")+1} "{tailscale}" accept'
+    return f"""table {TABLE} {{
+ chain output {{
+  type filter hook output priority -50; policy drop;
+  oifname {{ "lo", "tun0", "tailscale0" }} accept
+  socket cgroupv2 level 1 "avm.slice" accept
+  {extra}
+  ip daddr {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 }} accept
+  ip6 daddr {{ fc00::/7, fe80::/10, ff00::/8 }} accept
+  udp sport 68 udp dport 67 accept
+  udp sport 546 udp dport 547 accept
+ }}
+}}
+"""
+
+
+def guarded():
+    return 'table '+TABLE in run('nft', 'list', 'tables').splitlines()
+
+
+def guard(enable):
+    old = f'delete table {TABLE}\n' if guarded() else ''
+    if enable:
+        run('systemctl', 'start', 'avm.slice')
+        group = run('systemctl', 'show', 'tailscaled.service', '-p', 'ControlGroup',
+                    '--value', check=False).lstrip('/')
+        run('nft', '-f', '-', data=old + rules(group))
+    elif old:
+        run('nft', '-f', '-', data=old)
+
+
+def routed():
+    return bool(re.search(r'\bdev tun0\b', run('ip','-4','route','get','1.1.1.1', check=False)))
+
+
+def inspect():
+    if not Path(CLI).is_file():
+        return {'mode':'install'}
+    status = run(CLI, 'status', check=False)
+    match = re.search(r'Connected to (.+?) in TUN mode, running on tun0\b', status)
+    update = re.search(r'AdGuard VPN v([\d.]+) is now available', status)
+    if match and routed() and run('systemctl','is-active',UNIT,check=False)=='active':
+        mode = 'online'
+    elif 'not logged in' in status.lower() or 'please log in' in status.lower():
+        mode = 'login'
+    elif 'disconnected' in status.lower() or 'not connected' in status.lower():
+        mode = 'offline'
+    else:
+        raise RuntimeError(status[:300] or 'Unable to read AdGuard status')
+    return dict(mode=mode, city=match[1] if match else '', update=update[1] if update else '')
+
+
+def connect(city, kill):
+    location(city)
+    if Path('/sys/class/net/tun0').exists():
+        raise RuntimeError('Disconnect the existing tunnel before connecting.')
+    if 'table inet adguard_killswitch' in run('nft','list','tables').splitlines():
+        raise RuntimeError('Existing VPN firewall detected. Stop the legacy VPN first.')
+    guard(kill)
+    (ROOT/'city').write_text(city+'\n')
+    run('systemctl','restart',UNIT,timeout=65)
+    for _ in range(20):
+        if routed() and inspect()['mode']=='online':
+            run('curl','--interface','tun0','-4','-fsS','--max-time','10','https://api.ipify.org')
+            return
+        time.sleep(.5)
+    raise RuntimeError('AdGuard did not establish a verified tun0 route.')
+
+
+def main(action, city='Toronto', switch='on'):
+    if os.geteuid() or switch not in ('on','off'):
+        raise ValueError('Administrator authorization and a valid switch are required.')
+    os.umask(0o077)
+    ROOT.mkdir(mode=0o700,exist_ok=True)
+    os.chdir(ROOT)
+    if action=='watch':
+        while True:
+            try:
+                info=inspect()
+                info['guard']=guarded()
+                print(json.dumps(info),flush=True)
+            except BrokenPipeError:
+                return
+            except Exception as exc:
+                print(json.dumps(dict(mode='error',error=str(exc),guard=guarded())),flush=True)
+            time.sleep(8)
+    lock = open('lock','w')
+    fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if action=='launch':
+        raise ValueError('Use the tunnel service')
+    if action=='off':
+        run('systemctl','stop',UNIT,timeout=70)
+        guard(False)
+    elif action=='on':
+        connect(city,switch=='on')
+    elif action=='guard':
+        if switch=='on' and inspect()['mode']!='online':
+            raise RuntimeError('Connect first')
+        guard(switch=='on')
+    elif action in ('install','update','login','logout'):
+        if guarded() or Path('/sys/class/net/tun0').exists():
+            raise RuntimeError('Disconnect first. This operation uses your regular Internet connection.')
+        if action=='install':
+            if Path(CLI).exists():
+                raise RuntimeError('CLI already installed')
+            script=run('curl','-fsS','--proto','=https',INSTALL)
+            run('sh','-s','--','-v','-o','/usr/local/bin','-a','y',data=script,timeout=180)
+        elif action=='login':
+            with sp.Popen([CLI,'login'],env=ENV,stdout=sp.PIPE,stdin=sp.PIPE,
+                          stderr=sp.STDOUT,text=True) as proc:
+                for line in proc.stdout:
+                    url=re.search(r'https://auth\.adguard\.io/device_code\?user_code=[A-Za-z0-9-]+',line)
+                    if url:
+                        print(url[0],flush=True)
+                if proc.wait():
+                    raise RuntimeError('Sign-in failed or expired')
+        else:
+            run(CLI,action,data='y\n',timeout=180)
+    elif action!='status':
+        raise ValueError('Unknown operation')
+    if action=='off':
+        print(json.dumps(dict(mode='offline',guard=False)))
+        return
+    info=inspect()
+    info['guard']=guarded()
+    print(json.dumps(info),flush=True)
+
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['launch']:
+            os.execve(CLI,[CLI,'connect','-4','-l',location((ROOT/'city').read_text().strip()),'-y'],ENV)
+        main(*sys.argv[1:])
+    except Exception as exc:
+        print(str(exc),file=sys.stderr)
+        sys.exit(1)

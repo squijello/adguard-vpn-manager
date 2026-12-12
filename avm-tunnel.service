@@ -1,0 +1,14 @@
+[Unit]
+Description=VPN Manager AdGuard tunnel
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Slice=avm.slice
+WorkingDirectory=/var/lib/avm
+Environment=HOME=/var/lib/avm XDG_DATA_HOME=/var/lib/avm/.local/share
+ExecStart=/usr/lib/avm/backend launch
+ExecStop=/usr/local/bin/adguardvpn-cli disconnect
+TimeoutStartSec=50
+TimeoutStopSec=20

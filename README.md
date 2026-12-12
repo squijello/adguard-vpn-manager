@@ -1,0 +1,44 @@
+# VPN Manager for Linux
+
+Private alpha of an unofficial GTK 3 controller for AdGuard VPN CLI. Target: Ubuntu 24.04 and compatible Zorin desktops with systemd, cgroup v2, nftables and an AppIndicator host.
+
+**Test on a disposable desktop VM first.** Live authentication, tunnel routing, disconnection, updates, Tailscale and firewall enforcement still require integration testing. Do not rely on the alpha for privacy. Use a local console. The firewall affects the entire computer.
+
+## Build and install
+
+Run from the source directory.
+
+    python3 -m unittest -v
+    bash build.sh
+    (cd dist && sha256sum -c SHA256SUMS)
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha1_all.deb
+
+Launch VPN Manager from Applications. Authorize the status monitor using PolicyKit. Operations can prompt separately. If needed, Install runs AdGuard's upstream release installer from GitHub as administrator over HTTPS. The installer is not pinned. Sign in using the browser. A successful login requests a connection to Toronto by default. Settings changes the next city. The switch saves a preference. The connection detail reports observed firewall table presence separately.
+
+This package leaves legacy scripts and login units untouched. Do not run both managers. Disconnect the old VPN and disable its automatic startup before testing on a machine with existing scripts. The new root profile lives in /var/lib/avm. The CLI executable is shared. Updating it affects other profiles too. Only update while intentionally disconnected. Sign out is under Settings while disconnected. Reconnect manually after an update.
+
+## Network policy
+
+The guard is enabled by default on connection. It installs an output drop policy before starting the tunnel and preserves it after a failed attempt once installed. A failure to install the policy cannot provide protection. The guard does not cover boot, initial authentication, intentional disconnect, or installation. Login startup is opt-in and may require authorization.
+
+The dedicated avm.slice permits direct traffic from the VPN service without reading historical endpoints. Other exceptions include loopback, tun0, tailscale0, the running tailscaled service, private/link-local and multicast destinations and DHCP. These exceptions allow local DNS and Tailscale traffic outside the VPN. Restarting tailscaled can require reconnecting. The manager assumes exclusive use of tun0. No DNS settings are imported. Connection validation uses api.ipify.org over tun0. No personal hostnames or IP addresses are needed.
+
+## Local recovery and removal
+
+If connection fails, wait for status to refresh. Disconnect explicitly to restore ordinary internet access. From a local console the equivalent command is
+
+    sudo /usr/lib/avm/backend off
+
+Other helper commands are status and on Toronto on. If the service cannot stop cleanly, inspect systemctl status avm-tunnel.service and sudo nft list table inet avm_guard. Removing the guard permits direct Internet access.
+
+Turn off Connect at login, disconnect, sign out and quit the tray application before removal.
+
+    sudo apt remove adguard-vpn-manager
+
+Removal keeps the shared vendor CLI, profile and preferences. A user autostart file at ~/.config/autostart/avm.desktop stays if enabled.
+
+## Validation and releases
+
+Push and pull request builds run unit tests, package the app, install it, exercise simulated UI states under Xvfb and remove it. A matching v-prefixed version tag also publishes the package and SHA-256 file. No live credentials belong in CI.
+
+Before deployment verify browser login, observed city and public IP, IPv4 and IPv6 routing, local and tailnet DNS and access, tray reopen, intentional disconnect, connection failure, unexpected tunnel loss, reboot and removal in a VM. Check for direct traffic from outside the tunnel using an independent network capture. Mock tests alone cannot establish these properties.
