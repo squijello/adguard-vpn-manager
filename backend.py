@@ -102,7 +102,8 @@ def configure_profile():
         ('Mode', 'tun', 'set-mode', 'TUN'),
         ('Tunnel routing mode', 'auto', 'set-tun-routing-mode', 'AUTO'),
         ('Change system DNS', 'off', 'set-change-system-dns', 'off'),
-        ('Crash reporting', 'off', 'send-reports', 'off'),
+        ('Crash reporting', 'off', 'set-crash-reporting', 'off'),
+        ('Send anonymized usage data', 'off', 'set-telemetry', 'off'),
         ('Update channel', 'release', 'set-update-channel', 'release'),
     )
 
@@ -111,6 +112,9 @@ def configure_profile():
                 if ':' in line for k, v in [line.split(':', 1)]}
 
     current = read_config()
+    missing = [key for key, *_ in settings if key not in current]
+    if missing:
+        raise RuntimeError('Missing CLI settings: ' + ', '.join(missing))
     changed = False
     for key, value, command, arg in settings:
         if current.get(key) != value:
@@ -121,8 +125,6 @@ def configure_profile():
     for key, value, *_ in settings:
         if current.get(key) != value:
             raise RuntimeError(f'Could not verify {key}. Connection cancelled.')
-    if current.get('Send anonymized usage data') != 'off':
-        raise RuntimeError('Cannot verify that anonymous usage reporting is off. Check the manager CLI profile.')
 
 
 def wait_for_network():

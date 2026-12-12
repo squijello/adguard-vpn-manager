@@ -64,9 +64,29 @@ class TestManager(unittest.TestCase):
         b.configure_profile()
         run.assert_any_call(b.CLI,'config','set-change-system-dns','off')
         self.assertEqual(run.call_count,3)
-        run.side_effect=[config.replace('usage data: off','usage data: on')]
-        with self.assertRaisesRegex(RuntimeError,'usage reporting'):
+        run.side_effect=[config]
+        b.configure_profile()
+        self.assertEqual(run.call_count,4)
+
+    @patch.object(b,'run')
+    def test_privacy_setters(self,run):
+        config = ('Mode: tun\nTunnel routing mode: auto\nChange system DNS: off\n'
+                  'Crash reporting: off\nUpdate channel: RELEASE\nSend anonymized usage data: off')
+        enabled=config.replace('reporting: off','reporting: on').replace('data: off','data: on')
+        run.side_effect=[enabled,'','',config]
+        b.configure_profile()
+        run.assert_any_call(b.CLI,'config','set-crash-reporting','off')
+        run.assert_any_call(b.CLI,'config','set-telemetry','off')
+        self.assertEqual(run.call_count,4)
+        run.side_effect=[enabled,'','',config.replace('data: off','data: on')]
+        with self.assertRaisesRegex(RuntimeError,'Send anonymized usage data'):
             b.configure_profile()
+
+    @patch.object(b,'run',return_value='Mode: tun')
+    def test_missing_fields_abort_before_writes(self,run):
+        with self.assertRaisesRegex(RuntimeError,'Missing CLI settings'):
+            b.configure_profile()
+        run.assert_called_once_with(b.CLI,'config','show')
 
     @patch.object(b.time,'sleep')
     @patch.object(b,'run')
