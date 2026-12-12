@@ -77,7 +77,10 @@ def routed():
 def inspect():
     if not Path(CLI).is_file():
         return {'mode':'install'}
-    status = run(CLI, 'status', check=False)
+    try:
+        status = run(CLI, 'status', check=False, data='')
+    except sp.TimeoutExpired:
+        raise RuntimeError('AdGuard did not answer the status check within 25 seconds.') from None
     match = re.search(r'Connected to (.+?) in TUN mode, running on tun0\b', status)
     update = re.search(r'AdGuard VPN v([\d.]+) is now available', status)
     if match and routed() and run('systemctl','is-active',UNIT,check=False)=='active':
@@ -89,6 +92,18 @@ def inspect():
     else:
         raise RuntimeError('Unexpected CLI status or unverified tunnel route')
     return dict(mode=mode, city=match[1] if match else '', update=update[1] if update else '')
+
+
+def snapshot():
+    tables = run('nft', 'list', 'tables').splitlines()
+    active = 'table '+TABLE in tables
+    legacy = 'table inet adguard_killswitch' in tables
+    external = (Path('/sys/class/net/tun0').exists() and
+                run('systemctl','is-active',UNIT,check=False) != 'active')
+    if legacy or external:
+        detail = ('Existing VPN firewall detected.' if legacy else 'Another service owns tun0.')
+        return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
+    return dict(inspect(), guard=active)
 
 
 def public_ip():
@@ -161,13 +176,21 @@ def main(action, city='Toronto', switch='on'):
     os.umask(0o077)
     ROOT.mkdir(mode=0o700,exist_ok=True)
     os.chdir(ROOT)
+    lock = open('lock','w')
     if action=='watch':
         last_city=None
         address=None
         while True:
             try:
-                info=inspect()
-                info['guard']=guarded()
+                try:
+                    fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    time.sleep(1)
+                    continue
+                try:
+                    info=snapshot()
+                finally:
+                    fcntl.flock(lock,fcntl.LOCK_UN)
                 if info['mode']=='online':
                     if last_city!=info['city']:
                         address=public_ip()
@@ -181,8 +204,13 @@ def main(action, city='Toronto', switch='on'):
             except Exception as exc:
                 print(json.dumps(dict(mode='error',error=str(exc),guard=guarded())),flush=True)
             time.sleep(8)
-    lock = open('lock','w')
-    fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError('VPN Manager is already checking or changing the connection.') from None
+    if action=='status':
+        print(json.dumps(snapshot()),flush=True)
+        return
     if action=='launch':
         raise ValueError('Use the tunnel service')
     address=None
@@ -216,7 +244,7 @@ def main(action, city='Toronto', switch='on'):
                     raise RuntimeError('Sign-in failed or expired')
         else:
             run(CLI,action,data='y\n',timeout=180)
-    elif action!='status':
+    else:
         raise ValueError('Unknown operation')
     if action=='off':
         print(json.dumps(dict(mode='offline',guard=False)))

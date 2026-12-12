@@ -37,6 +37,7 @@ class Window(Gtk.ApplicationWindow):
         self.title_label=Gtk.Label()
         self.detail=Gtk.Label(label='Checking VPN…',wrap=True,max_width_chars=36)
         self.primary=Gtk.Button(label='Check status',height_request=44)
+        self.primary.set_sensitive(False)
         self.primary.get_style_context().add_class('suggested-action')
         self.primary.connect('clicked',lambda *_: self.execute(self.action))
         self.action='status'
@@ -74,9 +75,10 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
         self.show_all()
         if '--smoke' in sys.argv:
-            for mode in ('online','offline','login','install','error'):
+            for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
+            assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             app.smoke_ok=True
             GLib.idle_add(app.quit)
         else:
@@ -119,6 +121,7 @@ class Window(Gtk.ApplicationWindow):
         online=mode=='online'
         guard=info.get('guard')
         title,action,label={
+            'external':('Managed elsewhere','status','Monitoring automatically'),
             'install':('Setup','install','Install AdGuard CLI'),
             'login':('Sign in required','login','Sign in'),
             'online':('Connected','off','Disconnect'),
@@ -129,10 +132,12 @@ class Window(Gtk.ApplicationWindow):
             detail=info['city'].title()+(' · Kill switch active' if guard else ' · Kill switch off')
             if info.get('ip'):
                 detail+='\n'+info['ip']
-        elif guard:
+        elif guard and mode!='external':
             title,action,label='Firewall active','off','Disconnect and allow internet'
         elif mode=='offline':
             detail='Not protected'
+        self.primary.set_sensitive(mode!='external')
+        self.kill.set_sensitive(mode!='external')
         self.action=action
         self.primary.set_label(label)
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')

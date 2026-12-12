@@ -11,11 +11,11 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha3_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha4_all.deb
 
 Launch VPN Manager from Applications. Authorize the status monitor using PolicyKit. Operations can prompt separately. If needed, Install runs AdGuard's upstream release installer from GitHub as administrator over HTTPS. The installer is not pinned. Sign in using the browser. A successful login requests a connection to Toronto by default. Settings changes the next city. The switch saves a preference. The connection detail reports observed firewall table presence separately.
 
-This package leaves legacy scripts and login units untouched. Do not run both managers. Disconnect the old VPN and disable its automatic startup before testing on a machine with existing scripts. The new root profile lives in /var/lib/avm. The CLI executable is shared. Updating it affects other profiles too. Only update while intentionally disconnected. Sign out is under Settings while disconnected. Reconnect manually after an update.
+This package leaves legacy scripts and login units untouched. When the original firewall table or an unmanaged tun0 is detected, the interface shows Managed elsewhere and skips CLI status queries. This does not verify the other VPN. Do not activate both managers. Disconnect the old VPN and disable its automatic startup before testing on a machine with existing scripts. The new root profile lives in /var/lib/avm. The CLI executable is shared. Updating it affects other profiles too. Only update while intentionally disconnected. Sign out is under Settings while disconnected. Reconnect manually after an update.
 
 ## Network policy
 

@@ -36,3 +36,9 @@ nft delete table inet avm_guard
 probe 192.0.2.2
 probe 2001:db8::2
 echo 'Direct IPv4/IPv6 blocked after simulated tunnel loss, LAN reachable, recovery verified'
+
+# A previously installed firewall must bypass even an unresponsive CLI.
+nft add table inet adguard_killswitch
+timeout 5 /usr/lib/avm/backend status | python3 -c 'import sys,json; assert json.load(sys.stdin)["mode"]=="external"'
+nft list table inet adguard_killswitch
+echo 'Legacy firewall recognized and retained'

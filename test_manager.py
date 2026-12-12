@@ -103,3 +103,30 @@ class TestManager(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'skipped'):
             b.wait_for_network()
         self.assertEqual(sleep.call_count,30)
+
+    @patch.object(b,'inspect')
+    @patch.object(b.Path,'exists',return_value=True)
+    @patch.object(b,'run',side_effect=['table inet adguard_killswitch','inactive'])
+    def test_legacy_connection_skips_cli(self,run,exists,inspect):
+        self.assertEqual(b.snapshot()['mode'],'external')
+        inspect.assert_not_called()
+
+    @patch.object(b,'inspect')
+    @patch.object(b.Path,'exists',return_value=True)
+    @patch.object(b,'run',side_effect=['','inactive'])
+    def test_unmanaged_tunnel(self,run,exists,inspect):
+        self.assertEqual(b.snapshot()['mode'],'external')
+        inspect.assert_not_called()
+
+    @patch.object(b,'inspect',return_value={'mode':'online'})
+    @patch.object(b.Path,'exists',return_value=True)
+    @patch.object(b,'run',side_effect=['table inet avm_guard','active'])
+    def test_owned_tunnel(self,run,exists,inspect):
+        self.assertEqual(b.snapshot(),dict(mode='online',guard=True))
+        inspect.assert_called_once()
+
+    @patch.object(b.Path,'is_file',return_value=True)
+    @patch.object(b,'run',side_effect=b.sp.TimeoutExpired('status',25))
+    def test_status_timeout(self,run,exists):
+        with self.assertRaisesRegex(RuntimeError,'25 seconds'):
+            b.inspect()
