@@ -15,7 +15,8 @@ ROOT = Path('/var/lib/avm')
 CLI = '/usr/local/bin/adguardvpn-cli'
 TABLE = 'inet avm_guard'
 UNIT = 'avm-tunnel.service'
-ENV = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME=str(ROOT),
+# The privileged helper runs as root. AdGuard's installer checks USER under set -u.
+ENV = dict(USER='root', LOGNAME='root', PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME=str(ROOT),
            XDG_DATA_HOME=str(ROOT / '.local/share'), LC_ALL='C.UTF-8')
 INSTALL = 'https://raw.githubusercontent.com/AdguardTeam/AdGuardVPNCLI/master/scripts/release/install.sh'
 

@@ -209,3 +209,24 @@ class TestConcurrency(unittest.TestCase):
                 b.poll_snapshot(self.monitor)
         with b.foreground(self.lock,self.command,timeout=0):
             pass
+
+
+class TestUpdaterEnvironment(unittest.TestCase):
+    @patch.object(b,'guarded',return_value=False)
+    @patch.object(b,'inspect',return_value={'mode':'offline'})
+    @patch.object(b.Path,'exists',return_value=False)
+    def test_update_shell_identity(self,*_):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            cli = b.Path(folder)/'test-cli'
+            cli.write_text("""#!/bin/sh
+set -eu
+test "$1" = update
+test "$USER" = root
+test "$LOGNAME" = root
+test "$HOME" = /var/lib/avm
+test "$XDG_DATA_HOME" = /var/lib/avm/.local/share
+""")
+            cli.chmod(0o700)
+            with patch.object(b,'CLI',str(cli)), patch.dict(b.os.environ,USER='desktop-user'), patch('builtins.print'):
+                b.perform('update','Toronto','on')
