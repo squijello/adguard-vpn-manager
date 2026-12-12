@@ -60,6 +60,7 @@ class Window(Gtk.ApplicationWindow):
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
         settings=Gtk.Expander(label='Settings')
+        settings.set_resize_toplevel(True)
         self.panel.add(settings)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
         settings.add(box)
@@ -122,7 +123,9 @@ class Window(Gtk.ApplicationWindow):
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             self.last_command=0
             self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
-            assert 'Location unconfirmed' in self.detail.get_text() and self.action=='off'
+            assert 'Checking location' in self.detail.get_text() and self.action=='off'
+            self.show_state(dict(mode='online',city='',guard=True,metadata='unconfirmed'))
+            assert 'Location unconfirmed' in self.detail.get_text()
             self.smoke_actions=[]
             self.execute=self.smoke_actions.append
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
@@ -216,10 +219,9 @@ class Window(Gtk.ApplicationWindow):
             'error':('Status unknown','status','Check status')}[mode]
         detail=info.get('error','')
         if online:
-            detail=info['city'].title() or 'Location unconfirmed'
+            pending=info.get('metadata') in ('timeout','pending')
+            detail=info['city'].title() or ('Checking location…' if pending else 'Location unconfirmed')
             detail+=' · Kill switch active' if guard else ' · Kill switch off'
-            if info.get('metadata')=='timeout':
-                detail+='\nAdGuard status timed out. Tunnel IP verified.'
             if info.get('ip'):
                 detail+='\n'+info['ip']
         elif guard and mode!='external':

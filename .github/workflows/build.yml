@@ -4,6 +4,8 @@ permissions:
   contents: read
 jobs:
   build:
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -25,9 +27,13 @@ jobs:
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
           sudo apt-get remove -y adguard-vpn-manager
+      - id: package
+        run: |
+          version=$(cat VERSION)
+          echo "archive=adguard-vpn-manager-${version#*~}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
-          name: debian-package
+          name: ${{ steps.package.outputs.archive }}
           path: dist/
           if-no-files-found: error
   release:
@@ -39,7 +45,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: debian-package
+          name: ${{ needs.build.outputs.archive }}
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

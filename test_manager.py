@@ -282,3 +282,44 @@ class TestLiveStatus(unittest.TestCase):
     def test_missing_route_blocks_cached_result(self,*_):
         with self.assertRaisesRegex(b.TunnelPending,'route'):
             b.inspect({'key':('7','3501')})
+
+class TestCityRefresh(unittest.TestCase):
+    def setUp(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        self.future=Future()
+        self.pool=Mock()
+        self.pool.submit.return_value=self.future
+        self.info=dict(mode='online',city='',metadata='timeout',guard=True,ip='192.0.2.1')
+        self.cache=dict(key=('7','3501'),info=self.info.copy())
+        b.refresh_city(self.info,self.cache,self.pool)
+        self.assertEqual(self.info['metadata'],'pending')
+
+    def finish(self):
+        info=self.cache['info'].copy()
+        b.refresh_city(info,self.cache,self.pool)
+        self.pool.submit.assert_called_once_with(b.cli_status,timeout=45)
+        return info
+
+    @patch.object(b,'tunnel_key',return_value=('7','3501'))
+    def test_delayed_city(self,_):
+        self.assertEqual(self.finish()['metadata'],'pending')
+        self.future.set_result(dict(mode='online',city='TORONTO',update=''))
+        info=self.finish()
+        self.assertEqual(info['city'],'TORONTO')
+        self.assertNotIn('metadata',info)
+        self.assertEqual(info['ip'],'192.0.2.1')
+        self.assertEqual(info,self.cache['info'])
+
+    @patch.object(b,'tunnel_key',return_value=('8','3600'))
+    def test_stale_city(self,_):
+        self.future.set_result(dict(mode='online',city='TORONTO',update=''))
+        with self.assertRaises(b.TunnelPending):
+            self.finish()
+        self.assertEqual(self.cache['info']['city'],'')
+
+    @patch.object(b,'tunnel_key',return_value=('7','3501'))
+    def test_timeout_retries(self,_):
+        self.future.set_exception(b.StatusTimeout())
+        self.assertEqual(self.finish()['metadata'],'unconfirmed')
+        self.assertLessEqual(self.cache['until'],b.time.monotonic()+60)

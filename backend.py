@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Privileged operations. Arguments are validated even when invoked from the GUI."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
 import json
@@ -122,6 +123,7 @@ def inspect(cache=None):
     if info['mode'] != 'online' or tunnel_key() != key:
         raise TunnelPending('Tunnel changed during verification. Checking again.')
     if cache is not None:
+        cache.clear()
         cache.update(key=key, until=time.monotonic()+300, info=info.copy())
     return info
 
@@ -293,7 +295,39 @@ def poll_snapshot(lock, cache=None):
         fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+def refresh_city(info, cache, pool):
+    # Only the monitor owns the cache. The worker returns metadata alone.
+    if info.get('metadata') != 'timeout':
+        return
+    lookup = cache.get('lookup')
+    if lookup is None:
+        cache['lookup'] = pool.submit(cli_status, timeout=45)
+        info['metadata'] = 'pending'
+    elif not lookup.done():
+        info['metadata'] = 'pending'
+    else:
+        del cache['lookup']
+        try:
+            result = lookup.result()
+        except (StatusTimeout, TunnelPending):
+            result = {}
+        if tunnel_key() != cache['key']:
+            raise TunnelPending('Tunnel changed during location check.')
+        if result.get('mode') == 'online':
+            info.update(city=result['city'], update=result['update'])
+            info.pop('metadata')
+        else:
+            info['metadata'] = 'unconfirmed'
+            cache['until'] = time.monotonic()+60
+        cache['info'] = info.copy()
+
+
 def watch(lock):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        monitor(lock, pool)
+
+
+def monitor(lock, pool):
     cache = {}
     while True:
         started = time.monotonic_ns()
@@ -306,13 +340,19 @@ def watch(lock):
                 info['ip']=public_ip()
                 if 'info' in cache:
                     cache['info']['ip']=info['ip']
-            elif info['mode']!='online':
+            if info['mode']=='online':
+                refresh_city(info, cache, pool)
+            else:
                 cache.clear()
         except Exception as exc:
+            cache.clear()
             info=dict(mode='error',error=str(exc),guard=guarded())
         try:
             print(json.dumps(dict(info, started=started)),flush=True)
         except BrokenPipeError:
+            # The UI closed. Avoid a second flush into a closed pipe at exit.
+            with open(os.devnull, "w") as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
             return
         time.sleep(8)
 
