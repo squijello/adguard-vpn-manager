@@ -7,6 +7,9 @@ import sys
 def validated(args):
     if args in (['watch'], ['status'], ['off']):
         return args
+    if len(args)==5 and args[0] in ('on','autoconnect','guard','network'):
+        if args[2] in ('on','off') and args[3] in ('on','off') and args[4] in ('auto','off'):
+            return args
     if len(args) == 3 and args[0] in ('on', 'autoconnect', 'guard') and args[2] in ('on', 'off'):
         # The backend validates city syntax before connecting. Guard ignores city.
         return args

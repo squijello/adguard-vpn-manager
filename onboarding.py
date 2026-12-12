@@ -22,6 +22,8 @@ def preferences(path, auto):
         return {}
     if not isinstance(prefs,dict) or type(prefs.get('guard')) is not bool:
         return {}
+    if prefs.get('lan','on') not in ('on','off') or prefs.get('tailscale','auto') not in ('auto','off'):
+        return {}
     return prefs if valid_city(prefs.get('city')) else {}
 
 

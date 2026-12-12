@@ -40,7 +40,7 @@ class TestManager(unittest.TestCase):
     def test_failure_keeps_guard(self,profile,run,guard,*_):
         with self.assertRaises(RuntimeError):
             b.connect('Toronto',True)
-        guard.assert_called_once_with(True)
+        guard.assert_called_once_with(True,'on','auto')
 
     @patch.object(b,'run',return_value='table inet avm_guard')
     def test_single_transaction(self,run):
@@ -91,11 +91,10 @@ class TestManager(unittest.TestCase):
     @patch.object(b.time,'sleep')
     @patch.object(b,'run')
     def test_login_wait(self,run,sleep):
-        run.side_effect=['loaded','','default via router','activating','default via router','active']
+        run.side_effect=['','','default via router']
         b.wait_for_network()
         self.assertEqual(sleep.call_count,2)
-        run.side_effect=['not-found','default via router']
-        b.wait_for_network()
+        self.assertTrue(all(call.args[0]=='ip' for call in run.call_args_list))
 
     @patch.object(b.time,'sleep')
     @patch.object(b,'run',return_value='')
@@ -183,7 +182,7 @@ class TestConcurrency(unittest.TestCase):
                 try:
                     with b.foreground(self.lock,self.command,timeout=2):
                         b.perform(action,'Toronto','off')
-                    guard.assert_called_once_with(False)
+                    guard.assert_called_once_with(*((False,) if action=='off' else (False,'on','auto')))
                     if action=='off':
                         run.assert_called_once_with('systemctl','stop',b.UNIT,timeout=70)
                 finally:

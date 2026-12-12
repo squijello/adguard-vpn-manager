@@ -11,6 +11,11 @@ Record the build, OS, CLI version and result for each test. Mark anything untest
 5. Test disconnect, reconnect, tray close and reopen, opt-in login startup and passwordless permission enrollment and revocation. Reboot and confirm a single manager starts.
 6. Keep the old installation until the replacement works. If reverting, turn off manager autostart, disconnect explicitly and quit the tray app before re-enabling the old login job.
 
+## Kill switch exceptions
+
+- Test Auto with Tailscale absent, stopped and running. Start, stop and restart it while the tray is open. Check the overlay with a remote peer after each refresh and confirm the guard stays active.
+- With a local console test both LAN choices independently of Tailscale. Verify direct traffic to a LAN IP, local DNS and ordinary web access separately. Restore the desired settings. Confirm persistence after reconnect and login.
+
 ## Separate clean environment
 
 - Test first launch without the CLI, installer approval and cancellation, fresh login, sign-out, supported update, reboot and removal. Verify no credential or configuration data was imported.

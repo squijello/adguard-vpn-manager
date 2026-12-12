@@ -16,6 +16,6 @@ The installer is pinned to AdguardTeam/AdGuardVPNCLI commit ec31dc136b755184ec84
 
 ## Limits
 
-Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and exempts private networks, Tailscale and the tunnel service. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The app contacts api.ipify.org through the tunnel for IPv4 verification. A cached IP does not prove continuous connectivity.
+Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and always permits the VPN service and can allow private networks and the active Tailscale service according to Settings. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The app contacts api.ipify.org through the tunnel for IPv4 verification. A cached IP does not prove continuous connectivity.
 
 Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Before opening the repository, enable a private vulnerability reporting route and test it.

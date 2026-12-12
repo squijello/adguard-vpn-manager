@@ -19,7 +19,7 @@ def helper(action, *args):
         return ['/usr/bin/pkexec','/usr/lib/avm/access',action]
     if action in ('watch','status','off'):
         args=()
-    program = 'control' if action in ('watch','status','on','off','guard','autoconnect') else 'backend'
+    program = 'control' if action in ('watch','status','on','off','guard','autoconnect','network') else 'backend'
     return ['/usr/bin/pkexec','/usr/lib/avm/'+program,action,*args]
 
 
@@ -71,7 +71,7 @@ class Window(Gtk.ApplicationWindow):
         self.prefer_guard=prefs.get('guard',True)
         self.kill=Gtk.Switch(active=self.prefer_guard)
         self.start=Gtk.Switch(active=AUTO.exists())
-        self.kill.set_tooltip_text('Block direct internet traffic if the VPN drops. Local network and Tailscale traffic remain allowed.')
+        self.kill.set_tooltip_text('Block direct internet traffic if the VPN drops. Review exceptions in Settings.')
         self.start.set_tooltip_text('Connect in the tray after you sign in to your desktop.')
         self.row('Kill switch',self.kill)
         self.row('Connect at login',self.start)
@@ -87,6 +87,21 @@ class Window(Gtk.ApplicationWindow):
         box.add(Gtk.Label(label='City for next connection',xalign=0))
         box.add(self.city)
         self.city_signal=self.city.connect('changed',self.city_changed)
+        box.add(Gtk.Separator())
+        box.add(Gtk.Label(label='Kill switch exceptions',xalign=0))
+        self.network=(prefs.get('lan','on'),prefs.get('tailscale','auto'))
+        self.lan=Gtk.Switch(active=self.network[0]=='on')
+        self.lan.set_tooltip_text('Allow direct access to private networks, local DNS and device discovery. Turning this off can interrupt local DNS.')
+        self.tail=Gtk.ComboBoxText()
+        self.tail.append('auto','Auto')
+        self.tail.append('off','Off')
+        self.tail.set_active_id(self.network[1])
+        self.tail.set_tooltip_text('Auto allows the running Tailscale service and its network. Off removes those exceptions without stopping Tailscale.')
+        self.row('Allow local network',self.lan,box)
+        self.row('Tailscale',self.tail,box)
+        self.lan_signal=self.lan.connect('notify::active',self.change_network)
+        self.tail_signal=self.tail.connect('changed',self.change_network)
+        box.add(Gtk.Separator())
         self.logout=Gtk.Button(label='Sign out')
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
         access=Gtk.Button(label='Passwordless controls…')
@@ -95,7 +110,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 5')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 6')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -196,6 +211,8 @@ class Window(Gtk.ApplicationWindow):
     def smoke(self,app):
         try:
             theme=Gtk.IconTheme.get_default()
+            assert self.network_choice()==('on','auto')
+            assert helper('network','Toronto','on','off','auto')[1]=='/usr/lib/avm/control'
             assert not self.detail.get_selectable() and not self.detail.get_can_focus()
             desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
             assert desktop and desktop.get_name()=='AdGuard VPN Manager'
@@ -249,7 +266,14 @@ class Window(Gtk.ApplicationWindow):
             assert 'Location unconfirmed' in self.detail.get_text()
             self.smoke_actions=[]
             self.execute=self.smoke_actions.append
+            self.show_state(dict(mode='online',city='Toronto',guard=True,lan='off',tailscale='off'))
+            assert self.network_choice()==('off','off') and not self.smoke_actions
+            self.tail.set_active_id('auto')
+            assert self.smoke_actions==['network']
+            self.smoke_actions.clear()
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+            assert self.network_choice()==('on','auto')
+            print('Network defaults, live settings and refresh signals verified')
             assert self.icon.get_icon_name()[0]==APP_ID+'-online' and self.kill.get_active()
             GLib.timeout_add(300,self.check_layout,app,0)
         except Exception:
@@ -320,11 +344,11 @@ class Window(Gtk.ApplicationWindow):
         app.quit()
         return False
 
-    def row(self,label,switch):
+    def row(self,label,switch,parent=None):
         row=Gtk.Box()
         row.pack_start(Gtk.Label(label=label,xalign=0),True,True,0)
         row.add(switch)
-        self.panel.add(row)
+        (parent if parent is not None else self.panel).add(row)
 
     def city_changed(self,*_):
         valid=onboarding.valid_city(self.city.get_text())
@@ -337,7 +361,7 @@ class Window(Gtk.ApplicationWindow):
         city=self.city.get_text()
         if not onboarding.valid_city(city):
             city=onboarding.preferences(PREFS,AUTO).get('city','')
-        PREFS.write_text(json.dumps(dict(city=city,guard=self.prefer_guard)))
+        PREFS.write_text(json.dumps(dict(city=city,guard=self.prefer_guard,lan=self.network[0],tailscale=self.network[1])))
 
     def manage_access(self,*_):
         dialog=Gtk.MessageDialog(transient_for=self,modal=True,text='Passwordless VPN controls')
@@ -393,6 +417,21 @@ class Window(Gtk.ApplicationWindow):
                 'Update'):
             self.execute('update')
 
+    def network_choice(self):
+        return 'on' if self.lan.get_active() else 'off',self.tail.get_active_id()
+
+    def display_network(self,values):
+        with self.lan.handler_block(self.lan_signal), self.tail.handler_block(self.tail_signal):
+            self.lan.set_active(values[0]=='on')
+            self.tail.set_active_id(values[1])
+
+    def change_network(self,*_):
+        if self.info.get('mode')=='online' and self.info.get('guard'):
+            self.execute('network')
+        else:
+            self.network=self.network_choice()
+            self.save()
+
     def change_guard(self,*_):
         if self.info.get('mode')=='online':
             self.execute('guard')
@@ -441,6 +480,9 @@ class Window(Gtk.ApplicationWindow):
         self.kill.set_sensitive(mode in ('online','offline','install','login') and (online or not guard))
         with self.kill.handler_block(self.guard_signal):
             self.kill.set_active(bool(guard) if online or guard else self.prefer_guard)
+        for widget in (self.lan,self.tail):
+            widget.set_sensitive(mode in ('online','offline','login','install'))
+        self.display_network((info['lan'],info['tailscale']) if online and guard and 'lan' in info else self.network)
         self.action=action
         self.primary.set_label(label)
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
@@ -474,8 +516,10 @@ class Window(Gtk.ApplicationWindow):
         labels={'on':'Connecting…','autoconnect':'Connecting…','off':'Disconnecting…',
                 'login':'Finish signing in through your browser…','update':'Updating AdGuard VPN CLI…',
                 'install':'Installing AdGuard VPN CLI…','guard':'Applying kill switch…'}
+        labels['network']='Applying kill switch exceptions…'
         self.detail.set_text(labels.get(action,'Waiting for authorization or AdGuard…'))
-        worker(self.command,action,self.city.get_text(),'on' if self.kill.get_active() else 'off')
+        network=self.network_choice() if action in ('on','autoconnect','guard','network') else ()
+        worker(self.command,action,self.city.get_text(),'on' if self.kill.get_active() else 'off',*network)
 
     def command(self,action,*args):
         try:
@@ -511,6 +555,13 @@ class Window(Gtk.ApplicationWindow):
             dialog.run()
             dialog.destroy()
             return
+        if action=='network':
+            if not error:
+                self.network=info['lan'],info['tailscale']
+                self.save()
+                self.show_state(dict(self.info,**info))
+                return
+            self.display_network((self.info['lan'],self.info['tailscale']) if 'lan' in self.info else self.network)
         if action=='guard':
             if error:
                 with self.kill.handler_block(self.guard_signal):

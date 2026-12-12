@@ -41,6 +41,48 @@ probe 192.0.2.2
 probe 2001:db8::2
 echo 'Direct IPv4/IPv6 blocked after simulated tunnel loss, LAN reachable, recovery verified'
 
+# Exercise LAN and simulated overlay exceptions with actual nftables packets.
+blocked() { if probe "$1"; then echo "Unexpected access to $1"; exit 1; fi; }
+python3 -c 'import backend as b; b.guard(True,"off","off"); opts={}; assert b.guarded(network=opts); assert opts==dict(lan="off",tailscale="off"),opts'
+blocked 192.168.50.2
+blocked 192.0.2.2
+ip link set wired down
+ip link set wired name tailscale0
+ip link set tailscale0 up
+python3 -c 'import backend as b; b.guard(True,"on","off")'
+blocked 192.168.50.2
+group="avmtest$$.slice/tailscaled.service"
+mkdir -p "/sys/fs/cgroup/$group"
+export group
+refresh_tail() {
+    python3 - "$1" <<'PY'
+import os,sys
+from pathlib import Path
+import backend as b
+group=os.environ['group']
+inode=(Path('/sys/fs/cgroup')/group).stat().st_ino
+b.tailscale_service=lambda: (group,inode) if sys.argv[1]=='active' else ('',0)
+if sys.argv[1]=='initial':
+    b.guard(True,'off','auto')
+opts={}
+assert b.guarded(network=opts,refresh=True)
+assert opts==dict(lan='off',tailscale='auto'),opts
+PY
+}
+refresh_tail initial
+blocked 192.0.2.2
+refresh_tail active
+probe 192.0.2.2
+rmdir "/sys/fs/cgroup/$group"
+mkdir "/sys/fs/cgroup/$group"
+refresh_tail active
+probe 192.0.2.2
+refresh_tail inactive
+blocked 192.0.2.2
+rmdir "/sys/fs/cgroup/$group" "/sys/fs/cgroup/${group%/*}"
+nft delete table inet avm_guard
+echo 'LAN off, Tailscale off, simulated service startup, restart and shutdown verified'
+
 # A previously installed firewall must bypass even an unresponsive CLI.
 nft add table inet adguard_killswitch
 timeout 5 /usr/lib/avm/backend status | python3 -c 'import sys,json; assert json.load(sys.stdin)["mode"]=="external"'

@@ -11,7 +11,7 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta5_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta6_all.deb
 
 ## First launch
 
@@ -40,7 +40,15 @@ Choose one command. This permission persists across upgrades. Any program in the
 
 The guard is enabled by default on connection. It installs an output drop policy before starting the tunnel and preserves it after a failed attempt once installed. A failure to install the policy cannot provide protection. The guard does not cover boot, initial authentication, intentional disconnect, or installation. Login startup is opt-in. The interface starts in the tray on login and opens if setup, sign-in or connection recovery needs attention. Close the window with X to keep the tray and status monitor running. Launch AdGuard VPN Manager from Applications or choose Open AdGuard VPN Manager in the tray to show the same window again. Quit interface stops the GUI and monitor without requesting a VPN disconnect. The status monitor and connection request can each prompt for administrator authorization. Existing passwordless rules for vpn-on do not authorize the new helper. Never grant blanket passwordless access to the helper or pkexec.
 
-The dedicated avm.slice permits direct traffic from the VPN service without reading historical endpoints. Other exceptions include loopback, tun0, tailscale0, the running tailscaled service, private/link-local and multicast destinations and DHCP. These exceptions allow local DNS and Tailscale traffic outside the VPN. Restarting tailscaled can require reconnecting. The manager assumes exclusive use of tun0. The manager enforces TUN, automatic routing, unchanged system DNS, crash reports off and the release channel before connecting. Before starting the tunnel it also disables anonymized usage reporting. The configuration checks were designed around CLI 1.7.12. Earlier desktop builds also connected with CLI 1.8.3. Missing fields or a failed settings readback stop the connection. This check does not cover initial installation or sign-in. It does not import the legacy profile. Automatic connection waits up to 30 seconds for a default IPv4 route and, when installed, active Tailscale. A timeout skips startup without installing a guard. Connection validation uses api.ipify.org over tun0. No personal hostnames or IP addresses are needed.
+### Kill switch exceptions
+
+Settings apply to the machine-wide output filter. With a protected connection, changing either setting replaces the filter in one nftables transaction. Otherwise the choices are saved for the next guarded connection. They do not change routing when the guard is disabled. After upgrading from an older build, reconnect once to activate the new policy.
+
+- **Allow local network** defaults to on. Allows private IPv4, unique-local IPv6, link-local and multicast destinations. Turning it off removes those direct exceptions. Local DNS, printers, discovery and direct access to home servers can stop working. This is an outbound filter. It does not block incoming connections or isolate devices reachable through the tunnel or tailnet.
+- **Tailscale** defaults to Auto. A running tailscaled service with an identifiable systemd cgroup receives an exception for its daemon and tailscale0. An absent or stopped service does not delay login or get started by the manager. The tray monitor checks the cgroup on each poll (normally every eight seconds). It refreshes the Tailscale chain atomically on changes. Keep the tray running for this behavior. After quitting the interface the installed rules remain until reopened or reconnected.
+- **Off** removes both Tailscale exceptions and blocks direct output on tailscale0. It does not stop the daemon or prevent it from using otherwise allowed routes. Local network access and Tailscale are independent.
+
+The dedicated avm.slice permits direct traffic from the VPN service without reading historical endpoints. Other exceptions are loopback, tun0, DHCP and IPv6 neighbor discovery. The manager assumes exclusive use of tun0. The manager enforces TUN, automatic routing, unchanged system DNS, crash reports off and the release channel before connecting. Before starting the tunnel it also disables anonymized usage reporting. The configuration checks were designed around CLI 1.7.12. Earlier desktop builds also connected with CLI 1.8.3. Missing fields or a failed settings readback stop the connection. This check does not cover initial installation or sign-in. It does not import the legacy profile. Automatic connection waits up to 30 seconds for a default IPv4 route. A timeout skips startup without installing a guard. Connection validation uses api.ipify.org over tun0. No personal hostnames or IP addresses are needed.
 
 ## Local recovery and removal
 
@@ -67,11 +75,11 @@ Before deployment verify browser login, observed city and public IP, IPv4 and IP
 The tray rechecks the service, AdGuard executable in the unit cgroup, interface, IPv4 route and guard table on each poll. It reuses city, update and IP details for up to five minutes for the same interface index and process. A fresh status command bypasses that cache. When AdGuard's connected status query takes over three seconds, the manager requires a successful IPv4 probe bound to tun0 and rechecks the tunnel identity. It can use a complete connection line emitted before the timeout. A partial line cannot confirm the city. While connected, the tray gives a slow city lookup another 45 seconds in the background without holding the control lock. Results apply only to the same tunnel. An inconclusive lookup leaves the city unconfirmed and retries after a minute. This is a point-in-time connectivity check, not a continuous leak test. Without a live managed tunnel, the normal CLI timeout still applies.
 
 
-## Beta 5 checks
+## Beta 6 checks
 
 Green indicates a managed tunnel with an output drop policy. Amber calls for attention, including a connected tunnel with the switch off. Gray indicates no confirmed connection. The drop policy check cannot detect every possible extra accept rule. When disconnected the switch sets the next connection preference. While connected it reflects the live policy. The interface follows the desktop GTK theme. The window reserves space across its width for Settings even when collapsed. Height follows the visible content automatically. Manual resizing is disabled.
 
-The desktop test on Alpha 12 observed a successful standalone status command taking 27 seconds. Its cause is undetermined. No exception for the status command has been added to the firewall. Beta 5 still needs a live Zorin check of tray rendering, CLI timing, browser authentication on a clean profile and a real vendor update. The CI reinstall test checks package state without downloading the vendor CLI.
+The desktop test on Alpha 12 observed a successful standalone status command taking 27 seconds. Its cause is undetermined. No exception for the status command has been added to the firewall. Beta 6 still needs a live Zorin check of tray rendering, CLI timing, browser authentication on a clean profile and a real vendor update. The CI reinstall test checks package state without downloading the vendor CLI.
 
 
 The application, desktop launcher and icon share the ID io.github.squijello.VpnManager. A pinned shortcut to avm.desktop may need to be replaced. The user login file remains at ~/.config/autostart/avm.desktop so existing startup preferences continue working. The tray uses separate small icons. All artwork is original. During a slow city lookup the window displays the verified connection details and adds the city when confirmed.

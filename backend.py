@@ -107,25 +107,75 @@ def location(value):
     return value
 
 
-def rules(tailscale):
-    extra = ''
-    if tailscale:
-        if not re.fullmatch(r'[\w.@/-]+', tailscale):
-            raise ValueError('Unexpected Tailscale service path')
-        extra = f'socket cgroupv2 level {tailscale.count("/")+1} "{tailscale}" accept'
+def tailscale_service():
+    status=run('systemctl','show','tailscaled.service','-p','ActiveState','-p','ControlGroup',
+               check=False,timeout=3)
+    fields=dict(line.split('=',1) for line in status.splitlines() if '=' in line)
+    if fields.get('ActiveState')!='active':
+        return '',0
+    group=fields.get('ControlGroup','').lstrip('/')
+    if not re.fullmatch(r'(?:[\w.@-]+\.slice/)+tailscaled\.service',group):
+        return '',0
+    try:
+        return group,(Path('/sys/fs/cgroup')/group).stat().st_ino
+    except FileNotFoundError:
+        return '',0
+
+
+def tail_rules(group,inode):
+    if not group:
+        return ['oifname "tailscale0" drop comment "avm-ts-0"']
+    if not re.fullmatch(r'(?:[\w.@-]+\.slice/)+tailscaled\.service',group):
+        raise ValueError('Unexpected Tailscale service path')
+    depth=group.count('/')+1
+    return [f'oifname "tailscale0" accept comment "avm-ts-{int(inode)}"',
+            f'socket cgroupv2 level {depth} "{group}" accept']
+
+
+def rules(tailscale,lan='on',ts='auto',inode=0):
+    if lan not in ('on','off') or ts not in ('auto','off'):
+        raise ValueError('Invalid kill-switch exceptions')
+    chain=''
+    overlay='oifname "tailscale0" drop'
+    if ts=='auto':
+        body='\n  '.join(tail_rules(tailscale,inode))
+        chain='chain ts_auto {\n  '+body+'\n }'
+        overlay='jump ts_auto'
+    local='' if lan=='off' else """
+  ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 } accept
+  ip6 daddr { fc00::/7, fe80::/10, ff00::/8 } accept"""
     return f"""table {TABLE} {{
+ {chain}
  chain output {{
   type filter hook output priority -50; policy drop;
-  oifname {{ "lo", "tun0", "tailscale0" }} accept
+  oifname {{ "lo", "tun0" }} accept comment "avm-lan-{lan}"
   socket cgroupv2 level 1 "avm.slice" accept
-  {extra}
-  ip daddr {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4 }} accept
-  ip6 daddr {{ fc00::/7, fe80::/10, ff00::/8 }} accept
+  {overlay}
+  {local}
   udp sport 68 udp dport 67 accept
   udp sport 546 udp dport 547 accept
+  ip6 hoplimit 255 icmpv6 type {{ nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert }} accept
  }}
 }}
 """
+
+
+def network_state(data,refresh=False):
+    # A released cgroup can be replaced under the same path. Compare inodes.
+    comments={rule.get('comment','') for entry in data['nftables']
+              for rule in [entry.get('rule',{})] if rule.get('chain') in ('output','ts_auto')}
+    lan=next((v for v in ('on','off') if 'avm-lan-'+v in comments),None)
+    if not lan:
+        return {}  # Leave older guards alone until the user reapplies settings.
+    marker=next((v for v in comments if re.fullmatch('avm-ts-[0-9]+',v)),None)
+    if refresh and marker:
+        group,inode=tailscale_service()
+        if marker!=f'avm-ts-{inode}':
+            chain=f'{TABLE} ts_auto'
+            batch=[f'flush chain {chain}']
+            batch.extend(f'add rule {chain} {line}' for line in tail_rules(group,inode))
+            run('nft','-f','-',data='\n'.join(batch)+'\n')
+    return dict(lan=lan,tailscale='auto' if marker else 'off')
 
 
 def has_guard_table(tables=None):
@@ -134,24 +184,24 @@ def has_guard_table(tables=None):
     return 'table '+TABLE in tables
 
 
-def guarded(tables=None):
+def guarded(tables=None,network=None,refresh=False):
     if not has_guard_table(tables):
         return False
     data = json.loads(run('nft', '-j', 'list', 'table', 'inet', 'avm_guard'))
-    return any(chain.get('name') == 'output' and chain.get('type') == 'filter'
+    active=any(chain.get('name') == 'output' and chain.get('type') == 'filter'
                and chain.get('hook') == 'output' and chain.get('policy') == 'drop'
                for entry in data['nftables'] for chain in [entry.get('chain', {})])
+    if active and network is not None:
+        network.update(network_state(data,refresh))
+    return active
 
 
-def guard(enable):
+def guard(enable,lan='on',ts='auto'):
     old = f'delete table {TABLE}\n' if has_guard_table() else ''
     if enable:
         run('systemctl', 'start', 'avm.slice')
-        group = run('systemctl', 'show', 'tailscaled.service', '-p', 'ControlGroup',
-                    '--value', check=False).lstrip('/')
-        if not group and run('systemctl', 'is-active', 'tailscaled.service', check=False)=='active':
-            raise RuntimeError('Active Tailscale service has no identifiable cgroup.')
-        run('nft', '-f', '-', data=old + rules(group))
+        group,inode=tailscale_service() if ts=='auto' else ('',0)
+        run('nft', '-f', '-', data=old + rules(group,lan,ts,inode))
     elif old:
         run('nft', '-f', '-', data=old)
 
@@ -254,7 +304,8 @@ def cli_status(timeout=25):
 
 def snapshot(cache=None):
     tables = run('nft', 'list', 'tables').splitlines()
-    active = guarded(tables)
+    network={}
+    active = guarded(tables,network,refresh=cache is not None)
     legacy = 'table inet adguard_killswitch' in tables
     external = (Path('/sys/class/net/tun0').exists() and
                 run('systemctl','is-active',UNIT,check=False) != 'active')
@@ -263,7 +314,7 @@ def snapshot(cache=None):
         return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
     if active and not Path('/sys/class/net/tun0').exists():
         return dict(mode='error', guard=True, error='Tunnel unavailable. Direct internet is blocked.')
-    return dict(inspect(cache), guard=active)
+    return dict(inspect(cache), guard=active, **network)
 
 
 def public_ip():
@@ -303,23 +354,20 @@ def configure_profile():
 
 
 def wait_for_network():
-    installed = run('systemctl', 'show', 'tailscaled.service', '-p', 'LoadState', '--value')
     for _ in range(30):
-        if run('ip', '-4', 'route', 'show', 'default') and (
-                installed == 'not-found' or
-                run('systemctl', 'is-active', 'tailscaled.service', check=False) == 'active'):
+        if run('ip', '-4', 'route', 'show', 'default'):
             return
         time.sleep(1)
-    raise RuntimeError('Network or Tailscale unavailable after 30 seconds. Automatic connection skipped.')
+    raise RuntimeError('Network unavailable after 30 seconds. Automatic connection skipped.')
 
 
-def connect(city, kill):
+def connect(city, kill, lan='on', ts='auto'):
     location(city)
     if Path('/sys/class/net/tun0').exists():
         raise RuntimeError('Disconnect the existing tunnel before connecting.')
     if 'table inet adguard_killswitch' in run('nft','list','tables').splitlines():
         raise RuntimeError('Existing VPN firewall detected. Stop the legacy VPN first.')
-    guard(kill)
+    guard(kill,lan,ts)
     configure_profile()
     (ROOT/'city').write_text(city+'\n')
     run('systemctl','restart',UNIT,timeout=65)
@@ -345,7 +393,9 @@ def verify_connection():
         time.sleep(.5)
 
 
-def main(action, city='Toronto', switch='on'):
+def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
+    if lan not in ('on','off') or ts not in ('auto','off'):
+        raise ValueError('Invalid kill-switch exceptions')
     if os.geteuid() or switch not in ('on','off'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
@@ -354,7 +404,7 @@ def main(action, city='Toronto', switch='on'):
         if action=='watch':
             return watch(lock)
         with foreground(lock, command):
-            return perform(action, city, switch)
+            return perform(action, city, switch, lan, ts)
 
 
 def try_lock(file):
@@ -417,7 +467,7 @@ def refresh_city(info, cache, pool):
         else:
             info['metadata'] = 'unconfirmed'
             cache['until'] = time.monotonic()+60
-        cache['info'] = {k:v for k,v in info.items() if k != 'guard'}
+        cache['info'] = {k:v for k,v in info.items() if k not in ('guard','lan','tailscale')}
 
 
 def watch(lock):
@@ -459,7 +509,7 @@ def monitor(lock, pool):
         time.sleep(8)
 
 
-def perform(action, city, switch):
+def perform(action, city, switch, lan='on', ts='auto'):
     if action=='status':
         print(json.dumps(snapshot()),flush=True)
         return
@@ -472,12 +522,18 @@ def perform(action, city, switch):
     elif action in ('on','autoconnect'):
         if action=='autoconnect':
             wait_for_network()
-        info=connect(city,switch=='on')
+        info=connect(city,switch=='on',lan,ts)
+    elif action=='network':
+        if switch!='on' or not guarded() or not tunnel_key():
+            raise RuntimeError('A protected manager tunnel is required to change live exceptions.')
+        guard(True,lan,ts)
+        print(json.dumps(dict(lan=lan,tailscale=ts)))
+        return
     elif action=='guard':
         info=inspect()
         if info['mode']!='online':
             raise RuntimeError('Connect first')
-        guard(switch=='on')
+        guard(switch=='on',lan,ts)
     elif action in ('install','update','login','logout'):
         if guarded() or Path('/sys/class/net/tun0').exists():
             raise RuntimeError('Disconnect first. This operation uses your regular Internet connection.')
@@ -504,7 +560,7 @@ def perform(action, city, switch):
         return
     if info is None:
         info=inspect()
-    info['guard']=guarded()
+    info['guard']=guarded(network=info)
     print(json.dumps(info),flush=True)
 
 
