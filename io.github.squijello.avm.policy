@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>VPN Manager</vendor>
+  <action id="io.github.squijello.avm.control">
+    <description>Control the local VPN connection</description>
+    <message>Authorization is required to control VPN Manager</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/avm/control</annotate>
+  </action>
+</policyconfig>

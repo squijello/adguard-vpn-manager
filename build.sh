@@ -8,6 +8,9 @@ root=$(mktemp -d)
 chmod 755 "$root"
 trap 'rm -rf "$root"' EXIT
 install -Dm755 backend.py "$root/usr/lib/avm/backend"
+install -Dm755 control.py "$root/usr/lib/avm/control"
+install -Dm755 access.py "$root/usr/lib/avm/access"
+install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/io.github.squijello.avm.policy"
 install -Dm755 manager.py "$root/usr/bin/avm"
 install -Dm644 -t "$root/lib/systemd/system" avm.slice avm-tunnel.service
 mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
@@ -27,13 +30,16 @@ Architecture: all
 Section: net
 Priority: optional
 Maintainer: VPN Manager contributors <squijello@users.noreply.github.com>
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, curl, ca-certificates, iproute2, nftables, systemd
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, polkitd, curl, ca-certificates, iproute2, nftables, systemd
 Description: Unofficial GTK desktop manager for AdGuard VPN CLI
  Uses a dedicated systemd slice and optional nftables output filter.
 CONTROL
 cat > "$root/DEBIAN/prerm" <<'REMOVE'
 #!/bin/sh
 set -eu
+if [ "$1" = remove ]; then
+    rm -f /etc/polkit-1/rules.d/49-avm-control-[0-9]*.rules
+fi
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop avm-tunnel.service
     tables=$(nft list tables)

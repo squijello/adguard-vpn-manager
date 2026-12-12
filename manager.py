@@ -10,7 +10,15 @@ gi.require_version('Gtk','3.0')
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 
-HELPER = ['pkexec','/usr/lib/avm/backend']
+def helper(action, *args):
+    if action in ('allow','revoke'):
+        return ['/usr/bin/pkexec','/usr/lib/avm/access',action]
+    if action in ('watch','status','off'):
+        args=()
+    program = 'control' if action in ('watch','status','on','off','guard','autoconnect') else 'backend'
+    return ['/usr/bin/pkexec','/usr/lib/avm/'+program,action,*args]
+
+
 CONFIG = Path(GLib.get_user_config_dir())
 PREFS = CONFIG/'avm.json'
 AUTO = CONFIG/'autostart/avm.desktop'
@@ -61,6 +69,9 @@ class Window(Gtk.ApplicationWindow):
         self.city.connect('changed',self.save)
         self.logout=Gtk.Button(label='Sign out')
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
+        access=Gtk.Button(label='Passwordless controls…')
+        access.connect('clicked',self.manage_access)
+        box.add(access)
         box.add(self.logout)
         self.update=Gtk.Button()
         self.update.connect('clicked',lambda *_: self.execute('update'))
@@ -99,6 +110,21 @@ class Window(Gtk.ApplicationWindow):
         PREFS.parent.mkdir(parents=True,exist_ok=True)
         PREFS.write_text(json.dumps(dict(city=self.city.get_text(),guard=self.kill.get_active())))
 
+    def manage_access(self,*_):
+        dialog=Gtk.MessageDialog(transient_for=self,modal=True,text='Passwordless VPN controls')
+        dialog.format_secondary_text(
+            'Allow programs running as your active local account to monitor, connect, '
+            'disconnect and change the kill switch for this computer. This includes '
+            'turning protection off. Installation, updates and account actions still '
+            'require administrator authorization. Restart VPN Manager after a change.')
+        dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
+        dialog.add_button('Revoke',1)
+        dialog.add_button('Allow',2)
+        response=dialog.run()
+        dialog.destroy()
+        if response in (1,2):
+            self.execute('allow' if response==2 else 'revoke')
+
     def autostart(self,*_):
         if self.start.get_active():
             AUTO.parent.mkdir(parents=True,exist_ok=True)
@@ -113,7 +139,7 @@ class Window(Gtk.ApplicationWindow):
             self.save()
 
     def watch(self):
-        with sp.Popen(HELPER+['watch'],stdout=sp.PIPE,text=True) as proc:
+        with sp.Popen(helper('watch'),stdout=sp.PIPE,text=True) as proc:
             for line in proc.stdout:
                 GLib.idle_add(self.show_state,json.loads(line))
         GLib.idle_add(self.show_state,dict(mode='error',error='Monitoring stopped. Reopen the app to retry.'))
@@ -172,7 +198,7 @@ class Window(Gtk.ApplicationWindow):
 
     def command(self,action,*args):
         try:
-            with sp.Popen(HELPER+[action,*args],stdout=sp.PIPE,stderr=sp.STDOUT,text=True) as proc:
+            with sp.Popen(helper(action,*args),stdout=sp.PIPE,stderr=sp.STDOUT,text=True) as proc:
                 lines=[]
                 for line in proc.stdout:
                     if line.startswith('https://auth.adguard.io/device_code?'):
@@ -193,6 +219,14 @@ class Window(Gtk.ApplicationWindow):
         self.last_command=time.monotonic_ns()
         self.busy=False
         self.panel.set_sensitive(True)
+        if action in ('allow','revoke'):
+            self.detail.set_text(error or 'Permission saved. Quit from the tray and reopen VPN Manager.')
+            dialog=Gtk.MessageDialog(transient_for=self,modal=True,
+                buttons=Gtk.ButtonsType.CLOSE,text='Permission change failed' if error else 'Permission saved')
+            dialog.format_secondary_text(error or 'Quit from the tray and reopen VPN Manager to test the new setting.')
+            dialog.run()
+            dialog.destroy()
+            return
         if action=='guard':
             if error:
                 with self.kill.handler_block(self.guard_signal):

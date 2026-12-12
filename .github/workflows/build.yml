@@ -14,6 +14,11 @@ jobs:
           bash build.sh
           sudo apt-get update
           sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
+          pkaction --action-id io.github.squijello.avm.control --verbose | grep -F /usr/lib/avm/control
+          sudo /usr/lib/avm/access allow
+          sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          sudo /usr/lib/avm/access revoke
+          sudo test ! -e "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
           sudo systemctl start avm.slice
           python3 -c "import backend; print(backend.rules(''))" | sudo nft -c -f -
           sudo unshare --net bash test-network.sh

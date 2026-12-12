@@ -11,11 +11,20 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha7_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~alpha8_all.deb
 
 Launch VPN Manager from Applications. Authorize the status monitor using PolicyKit. Operations can prompt separately. If needed, Install runs AdGuard's upstream release installer from GitHub as administrator over HTTPS. The installer is not pinned. Sign in using the browser. A successful login requests a connection to Toronto by default. Settings changes the next city. The switch saves a preference. The connection detail reports observed firewall table presence separately.
 
 This package leaves legacy scripts and login units untouched. When the original firewall table or an unmanaged tun0 is detected, the interface shows Managed elsewhere and skips CLI status queries. This does not verify the other VPN. Do not activate both managers. Disconnect the old VPN and disable its automatic startup before testing on a machine with existing scripts. The new root profile lives in /var/lib/avm. The CLI executable is shared. Updating it affects other profiles too. Only update while intentionally disconnected. Sign out is under Settings while disconnected. Reconnect manually after an update.
+
+## Optional passwordless controls
+
+In Settings open Passwordless controls and choose Allow or Revoke. Authenticate the change and restart the interface. On a local console the equivalent commands are:
+
+    sudo /usr/lib/avm/access allow
+    sudo /usr/lib/avm/access revoke
+
+Choose one command. This permission persists across upgrades. Any program in the enrolled active local account can check status, start or stop the machine-wide VPN and turn off the firewall guard. Only enroll a trusted account. The rule checks the polkit subject and exact control executable. Other accounts and inactive or remote sessions retain normal authorization. Account actions, enrollment, CLI installation and updates use separate privileged paths. Revoke before deleting or renaming the user. Already running monitors must exit to end their existing authorization. Package removal deletes the generated rules.
 
 ## Network policy
 
