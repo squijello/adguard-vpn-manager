@@ -235,6 +235,34 @@ def session(key):
     return [interface,pid,start]
 
 
+def requested_location(command):
+    """Read only an explicit destination from the running CLI's connect arguments."""
+    args=command.rstrip(b'\0').split(b'\0')
+    if (args[1:2]!=[b'connect'] or b'--fastest' in args or args.count(b'-l')!=1):
+        return ''
+    index=args.index(b'-l')+1
+    if index>=len(args):
+        return ''
+    name=args[index].decode('utf-8',errors='replace')
+    return name if locations.valid(name) and name!=locations.FASTEST else ''
+
+
+def add_request(info,key):
+    # Display only. Never infer connection health or confirmation from a request.
+    if info.get('city'):
+        return
+    try:
+        identity=session(key)
+        proc=Path('/proc',key[1])
+        if not (proc/'exe').samefile(CLI):
+            return
+        requested=requested_location((proc/'cmdline').read_bytes())
+        if requested and session(key)==identity and tunnel_key()==key:
+            info['requested_location']=requested
+    except (OSError,ValueError,IndexError,TunnelPending):
+        return
+
+
 def cached_city(key,age_limit=None):
     try:
         record=json.loads((RUNTIME/'location.json').read_text())
@@ -307,6 +335,7 @@ def inspect(cache=None):
     info=dict(mode='online',city=city,update='',ip=ip)
     if not city:
         info['metadata']='unconfirmed'
+        add_request(info,key)
     return info
 
 
@@ -586,6 +615,7 @@ def refresh_path(info,cache,pool):
     if 'ip' in cache and age<45:
         info.update(mode='online',ip=cache['ip'])
         refresh_city(info,cache,pool)
+        add_request(info,cache['key'])
 
 
 def watch(lock):

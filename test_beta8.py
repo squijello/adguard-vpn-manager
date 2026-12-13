@@ -90,6 +90,45 @@ class LiveMetadata(unittest.TestCase):
         self.cli.assert_called_once_with(timeout=45)
         self.assertEqual(self.probe.call_count,2)
 
+    def test_live_request_and_authoritative_correction(self):
+        with patch.object(Path,'samefile',return_value=True), patch.object(Path,'read_bytes',
+                return_value=b'adguardvpn-cli\0connect\0--no-fork\0-l\0Toronto\0-4\0--log-to-file\0--wait-for-parent\0'):
+            state=b.inspect()
+            self.assertEqual(state['requested_location'],'Toronto')
+            self.assertEqual(state['city'],'')
+            self.assertEqual(state['metadata'],'unconfirmed')
+            info=b.inspect({})
+            self.assertNotIn('requested_location',info)
+            cache=dict(key=self.key,ip='192.0.2.1',verified=b.time.clock_gettime(b.time.CLOCK_BOOTTIME))
+            pool=Mock()
+            pool.submit.return_value=Future()
+            b.refresh_path(info,cache,pool)
+            self.assertEqual(info['requested_location'],'Toronto')
+            self.assertEqual(info['metadata'],'pending')
+            pool.submit.return_value.set_exception(b.StatusTimeout())
+            info=b.inspect(cache)
+            b.refresh_path(info,cache,pool)
+            self.assertEqual(info['requested_location'],'Toronto')
+            self.assertEqual(info['metadata'],'unconfirmed')
+            b.lookup_city(self.key)
+            state=b.inspect()
+            self.assertEqual(state['city'],'MONTREAL')
+            self.assertNotIn('requested_location',state)
+
+    def test_replaced_session_during_argument_read(self):
+        self.session.side_effect=[['3','95','start'],['3','95','new']]
+        info={}
+        with patch.object(Path,'samefile',return_value=True), patch.object(Path,'read_bytes',
+                return_value=b'cli\0connect\0-l\0Toronto\0'):
+            b.add_request(info,self.key)
+        self.assertEqual(info,{})
+
+    def test_fastest_and_ambiguous_requests(self):
+        self.assertEqual(b.requested_location(b'cli\0connect\0-4\0-l\0New York\0-y\0'),'New York')
+        for args in [b'--fastest',b'-l',b'-l\0--fastest',b'-l\0Toronto\0-l\0Montreal',
+                     b'-l\0Toronto\0--fastest',b'-l\0Fastest available',b'-l\0bad\nname',b'-l\0\xff']:
+            self.assertEqual(b.requested_location(b'cli\0connect\0'+args+b'\0'),'')
+
     def test_no_duplicate_worker(self):
         with (b.RUNTIME/'location.lock').open('a') as other:
             self.assertTrue(b.try_lock(other))

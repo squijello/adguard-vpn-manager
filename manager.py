@@ -35,6 +35,10 @@ PREFS = CONFIG/'avm.json'
 AUTO = CONFIG/'autostart/avm.desktop'
 
 
+def display_location(info):
+    return info.get('city','').title() or info.get('requested_location','')
+
+
 def worker(fn,*args):
     threading.Thread(target=fn,args=args,daemon=True).start()
 
@@ -623,8 +627,12 @@ class Window(Gtk.ApplicationWindow):
                 assert height==self.expanded_height,(height,self.expanded_height)
                 from unittest.mock import patch
                 with patch.object(self,'save'):
-                    self.done('switch',dict(mode='online',city='',metadata='unconfirmed',guard=True,ip='192.0.2.2'),None)
-                assert self.detail.get_text()=='Kill switch active\n192.0.2.2'
+                    self.done('switch',dict(mode='online',city='',requested_location='Montreal',metadata='unconfirmed',guard=True,ip='192.0.2.2'),None)
+                assert self.detail.get_text()=='Montreal · Kill switch active\n192.0.2.2'
+                assert self.detail.get_tooltip_text()
+                self.show_state(dict(mode='online',city='TORONTO',guard=True,ip='192.0.2.2'))
+                assert self.detail.get_text()=='Toronto · Kill switch active\n192.0.2.2'
+                assert not self.detail.get_tooltip_text()
                 assert not self.spinner.props.active and self.city.is_sensitive()
                 assert self.primary.get_label()=='Disconnect' and self.primary.is_sensitive()
             elif step==3:
@@ -832,7 +840,7 @@ class Window(Gtk.ApplicationWindow):
         if mode=='checking':
             detail='Verifying internet access through the VPN…'
         elif online:
-            city=info.get('city','').title()
+            city=display_location(info)
             protection='Kill switch active' if guard else 'Kill switch off'
             detail=' · '.join(filter(None,(city,protection)))
             if info.get('ip'):
@@ -851,6 +859,8 @@ class Window(Gtk.ApplicationWindow):
         self.action=action
         self.primary.set_label(label)
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
+        self.detail.set_tooltip_text('Requested location. Waiting for AdGuard to confirm.'
+            if online and not info.get('city') and info.get('requested_location') else None)
         self.detail.set_text(detail)
         if online and guard:
             status_icon=APP_ID
@@ -889,7 +899,10 @@ class Window(Gtk.ApplicationWindow):
         self.busy=True
         if action!='switch':
             self.panel.set_sensitive(False)
-        labels={'on':'Connecting…','autoconnect':'Connecting…','off':'Disconnecting…',
+        self.detail.set_tooltip_text(None)
+        target=self.city.get_text()
+        connecting='Connecting…' if target==locations.FASTEST else f'Connecting to {target}…'
+        labels={'on':connecting,'autoconnect':connecting,'off':'Disconnecting…',
                 'login':'Finish signing in through your browser…','update':'Updating AdGuard VPN CLI…',
                 'install':'Installing AdGuard VPN CLI…','guard':'Applying kill switch…'}
         if action=='switch':
@@ -902,7 +915,7 @@ class Window(Gtk.ApplicationWindow):
             self.tray.set_icon_full(APP_ID+'-switching','Switching location…')
             self.primary.set_label('Please wait…')
             destination=self.city.get_text()
-            origin=self.info.get('city','').title()
+            origin=display_location(self.info)
             route=f'{origin} → {destination}' if origin else destination
             if self.detail.create_pango_layout(route).get_pixel_size()[0]>300:
                 route=destination
