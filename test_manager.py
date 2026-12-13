@@ -3,6 +3,13 @@ from unittest.mock import patch
 import backend as b
 
 
+OPTIONS=dict(lan='off',tailscale='off')
+CHAIN=dict(name='output',type='filter',hook='output',policy='drop')
+MARKER={'rule':dict(chain='output',comment='avm-lan-off')}
+GUARD_JSON=b.json.dumps(dict(nftables=[{'chain':CHAIN},MARKER]))
+GUARD_TEXT=b.rules('','off','off')
+
+
 class TestManager(unittest.TestCase):
     def test_city(self):
         self.assertEqual(b.location('New York'), 'New York')
@@ -119,9 +126,10 @@ class TestManager(unittest.TestCase):
 
     @patch.object(b,'inspect',return_value={'mode':'online'})
     @patch.object(b.Path,'exists',return_value=True)
-    @patch.object(b,'run',side_effect=['table inet avm_guard','{"nftables":[{"chain":{"name":"output","type":"filter","hook":"output","policy":"drop"}}]}','active'])
+    @patch.object(b,'run',side_effect=['table inet avm_guard',GUARD_JSON,GUARD_TEXT,'active'])
     def test_owned_tunnel(self,run,exists,inspect):
-        self.assertEqual(b.snapshot(),dict(mode='online',guard=True))
+        with patch.object(b,'guard_options',return_value=OPTIONS),patch.object(b,'reference_table',return_value=GUARD_TEXT):
+            self.assertEqual(b.snapshot(),dict(mode='online',guard=True,**OPTIONS))
         inspect.assert_called_once()
 
     @patch.object(b.Path,'is_file',return_value=True)
@@ -211,6 +219,7 @@ class TestConcurrency(unittest.TestCase):
 
 
 class TestUpdaterEnvironment(unittest.TestCase):
+    @patch.object(b,'has_guard_table',return_value=False)
     @patch.object(b,'guarded',return_value=False)
     @patch.object(b,'inspect',return_value={'mode':'offline'})
     @patch.object(b.Path,'exists',return_value=False)
@@ -323,15 +332,31 @@ class TestCityRefresh(unittest.TestCase):
         self.assertEqual(self.finish()['metadata'],'unconfirmed')
 
 class BetaChecks(unittest.TestCase):
+    @patch.object(b,'guard_options',return_value=OPTIONS)
+    @patch.object(b,'reference_table',return_value=GUARD_TEXT)
     @patch.object(b,'run')
-    def test_guard_chain(self,run):
+    def test_guard_chain(self,run,reference,options):
         tables=['table inet avm_guard']
-        chain=dict(name='output',type='filter',hook='output',policy='drop')
         for change in ({},{'policy':'accept'},{'hook':'input'},{'name':'other'}):
-            run.return_value=b.json.dumps(dict(nftables=[{'chain':dict(chain,**change)}]))
+            data=dict(nftables=[{'chain':dict(CHAIN,**change)},MARKER])
+            run.side_effect=[b.json.dumps(data),GUARD_TEXT]
             self.assertEqual(b.guarded(tables),not change)
-        run.return_value='{"nftables":[{"table":{}}]}'
-        self.assertFalse(b.guarded(tables))
+        for data in ([{'table':{}}],[{'chain':CHAIN}]):
+            run.side_effect=[b.json.dumps(dict(nftables=data))]
+            self.assertFalse(b.guarded(tables))
+
+    @patch.object(b,'guard_options',return_value=OPTIONS)
+    @patch.object(b,'reference_table',return_value=GUARD_TEXT)
+    @patch.object(b,'run')
+    def test_tampered_table(self,run,reference,options):
+        for text in (GUARD_TEXT+' accept',GUARD_TEXT.replace(' drop',' accept'),
+                     GUARD_TEXT.replace('socket cgroupv2 level 1 "avm.slice" accept',''),
+                     GUARD_TEXT.replace('-50','1'),b.rules('','on','off')):
+            run.side_effect=[GUARD_JSON,text]
+            info={}
+            self.assertFalse(b.guarded(['table inet avm_guard'],info))
+            self.assertEqual(info,{})
+        reference.assert_called_with(GUARD_TEXT)
 
     @patch.object(b.Path,'exists',return_value=False)
     @patch.object(b,'guarded',return_value=True)
@@ -360,6 +385,8 @@ class BetaChecks(unittest.TestCase):
     @patch.object(b,'run')
     @patch.object(b,'inspect',return_value={'mode':'offline'})
     def test_update_scope(self,inspect,run):
+        with patch.object(b,"guarded",return_value=False), patch.object(b.Path,"exists",return_value=False), patch.object(b,"has_guard_table",return_value=True), self.assertRaises(RuntimeError):
+            b.perform("update","Toronto","on")
         with patch.object(b,'guarded',return_value=True), self.assertRaises(RuntimeError):
             b.perform('update','Toronto','on')
         with patch.object(b,'guarded',return_value=False), patch.object(b.Path,'exists',return_value=True), self.assertRaises(RuntimeError):

@@ -2,6 +2,7 @@
 """Privileged operations. Arguments are validated even when invoked from the GUI."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import lru_cache
 import hashlib
 import select
 import stat
@@ -165,16 +166,58 @@ def has_guard_table(tables=None):
     return 'table '+TABLE in tables
 
 
+def guard_options():
+    runtime()
+    lan,ts=json.loads((RUNTIME/'guard.json').read_text())
+    if lan not in ('on','off') or ts not in ('auto','off'):
+        raise ValueError('Invalid saved guard options')
+    return dict(lan=lan,tailscale=ts)
+
+
+def save_guard_options(lan,ts):
+    runtime()
+    with tempfile.NamedTemporaryFile(mode='w',dir=RUNTIME,delete=False) as out:
+        json.dump([lan,ts],out)
+    os.replace(out.name,RUNTIME/'guard.json')
+
+
+@lru_cache(maxsize=8)
+def reference_table(policy):
+    # Let the same kernel and nft version render ranges, cgroups and priorities.
+    # Never stage the reference on the host. The shell program is constant.
+    return run('unshare','--net','/bin/sh','-ec',
+               'nft -f - && nft -nn list table inet avm_guard',data=policy)
+
+
+def canonical_table(text):
+    # nft may enumerate this anonymous ifname set in either order.
+    return text.replace('oifname { "tun0", "lo" }','oifname { "lo", "tun0" }')
+
+
 def guarded(tables=None,network=None,refresh=False):
     if not has_guard_table(tables):
         return False
-    data = json.loads(run('nft', '-j', 'list', 'table', 'inet', 'avm_guard'))
-    active=any(chain.get('name') == 'output' and chain.get('type') == 'filter'
-               and chain.get('hook') == 'output' and chain.get('policy') == 'drop'
-               for entry in data['nftables'] for chain in [entry.get('chain', {})])
-    if active and network is not None:
-        network.update(network_state(data,refresh))
-    return active
+    try:
+        options=guard_options()
+        data=json.loads(run('nft','-j','list','table','inet','avm_guard'))
+        active=any(chain.get('name')=='output' and chain.get('type')=='filter'
+                   and chain.get('hook')=='output' and chain.get('policy')=='drop'
+                   for entry in data['nftables'] for chain in [entry.get('chain',{})])
+        if not active or network_state(data)!=options:
+            return False
+        if refresh:
+            network_state(data,True)
+        ts=options['tailscale']
+        group,inode=tailscale_service() if ts=='auto' else ('',0)
+        expected=reference_table(rules(group,options['lan'],ts,inode))
+        live=run('nft','-nn','list','table','inet','avm_guard')
+        if not expected or canonical_table(live)!=canonical_table(expected):
+            return False
+    except (OSError,RuntimeError,ValueError,KeyError,TypeError,AttributeError,sp.SubprocessError):
+        return False
+    if network is not None:
+        network.update(options)
+    return True
 
 
 def guard(enable,lan='on',ts='auto'):
@@ -183,6 +226,9 @@ def guard(enable,lan='on',ts='auto'):
         run('systemctl', 'start', 'avm.slice')
         group,inode=tailscale_service() if ts=='auto' else ('',0)
         run('nft', '-f', '-', data=old + rules(group,lan,ts,inode))
+        save_guard_options(lan,ts)
+        if not guarded():
+            raise RuntimeError('Kill switch verification failed. Check firewall settings.')
     elif old:
         run('nft', '-f', '-', data=old)
 
@@ -731,7 +777,7 @@ def perform(action, city, switch, lan='on', ts='auto'):
             raise RuntimeError('Connect first')
         guard(switch=='on',lan,ts)
     elif action in ('install','update','login','logout'):
-        if guarded() or Path('/sys/class/net/tun0').exists():
+        if guarded() or Path('/sys/class/net/tun0').exists() or has_guard_table():
             raise RuntimeError('Disconnect first. This operation uses your regular Internet connection.')
         if action=='install':
             if Path(CLI).exists() or Path(CLI).is_symlink():

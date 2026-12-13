@@ -18,8 +18,15 @@ ip -n "$peer" -6 addr add 2001:db8::2/64 dev remote nodad
 probe() { ping -q -c 1 -W 1 "$1" >/dev/null; }
 probe 192.0.2.2
 probe 2001:db8::2
-python3 -c "import backend; print(backend.rules(''))" | nft -f -
+python3 -c "import backend as b; b.save_guard_options('on','auto'); print(b.rules(''))" | nft -f -
 python3 -c 'import backend; assert backend.guarded()'
+nft add rule inet avm_guard output ip daddr 192.0.2.2 accept
+python3 -c 'import backend as b; assert not b.guarded(refresh=True)'
+python3 -c 'import backend as b; b.guard(True)'
+nft flush chain inet avm_guard output
+python3 -c 'import backend as b; assert not b.guarded()'
+python3 -c 'import backend as b; b.guard(True)'
+echo 'Extra accept and missing rules rejected'
 probe 192.168.50.2
 ip link set wired down
 ip link set wired name tun0
