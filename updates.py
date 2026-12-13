@@ -10,6 +10,32 @@ REPO = 'squijello/adguard-vpn-manager'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
 RELEASES = f'https://github.com/{REPO}/releases/tag/v'
 DAY = 86400
+START_OR_RESUME = 6 * 3600
+
+
+class ReleaseSchedule:
+    """Called on settled monitor events in the GTK thread."""
+    def __init__(self):
+        self.next_poll = 0
+        self.sleep_time = None
+
+    def due(self):
+        if self.next_poll is None:
+            return None
+        # Linux BOOTTIME includes suspend time, MONOTONIC excludes it.
+        # Sampling only here keeps a wake pending while networking settles.
+        now = time.monotonic()
+        slept = time.clock_gettime(time.CLOCK_BOOTTIME) - now
+        wake = self.sleep_time is None or slept - self.sleep_time >= 0.5
+        if not wake and now < self.next_poll:
+            return None
+        self.sleep_time = slept
+        self.next_poll = None
+        return START_OR_RESUME if wake else DAY
+
+    def finished(self):
+        self.next_poll = time.monotonic() + 3600
+
 
 
 def version(value):
@@ -35,7 +61,7 @@ def release():
     raise ValueError('Expected a stable GitHub release')
 
 
-def check(path, installed):
+def check(path, installed, interval=DAY):
     now = int(time.time())
     try:
         record = json.loads(path.read_text())
@@ -47,7 +73,7 @@ def check(path, installed):
     candidate = record.get('version')
     if not version(candidate):
         candidate = ''
-    if type(previous) is not int or not 0 <= now - previous < DAY:
+    if type(previous) is not int or not 0 <= now - previous < interval:
         try:
             candidate = latest()
         except (OSError, ValueError, subprocess.SubprocessError, RecursionError):

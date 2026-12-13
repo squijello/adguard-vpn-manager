@@ -16,18 +16,18 @@ jobs:
           sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
           bash build.sh
           sudo apt-get update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.0.3 ]]; then
-            old=adguard-vpn-manager_1.0.2_all.deb
-            curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.2/$old" -o "$old"
-            echo "dab3a68595510edeb126aa05a553c76c71e39d3e13e4d84f5ac8366e1c3f05d3  $old" | sha256sum -c -
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.0.5 ]]; then
+            old=adguard-vpn-manager_1.0.3_all.deb
+            curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
+            echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
             sudo apt-get install -y "./$old"
             sudo /usr/lib/avm/access allow
           fi
           sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.0.3 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.0.5 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             sudo /usr/lib/avm/access revoke
-            echo "Upgrade from 1.0.2 preserved enrollment"
+            echo "Upgrade from 1.0.3 preserved enrollment"
 
           fi
           test "$(sudo stat -c '%a:%U' /var/lib/avm)" = 700:root
@@ -113,7 +113,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.0.3'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.0.5'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -146,7 +146,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.0.3
+          test "$tag" = v1.0.5
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft

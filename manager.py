@@ -189,7 +189,7 @@ class Window(Gtk.ApplicationWindow):
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
         self.update.set_no_show_all(True)
-        self.next_check=None if smoke else 0
+        self.schedule=None if smoke else updates.ReleaseSchedule()
         self.available=''
         self.upgrading=False
         self.offer=Gtk.Button()
@@ -223,16 +223,19 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
-    def check_release(self):
+    def check_release(self,interval):
         try:
-            available=updates.check(self.catalog_file.with_name('release.json'),VERSION)
+            available=updates.check(self.catalog_file.with_name('release.json'),VERSION,interval)
         except OSError as exc:
             print(f'Cannot cache release check: {exc}',file=sys.stderr)
             available=''
-        GLib.idle_add(self.release_result,available)
+        GLib.idle_add(self.check_finished,available)
+
+    def check_finished(self,available):
+        self.schedule.finished()
+        self.release_result(available)
 
     def release_result(self,available):
-        self.next_check=time.monotonic()+3600
         self.available=available
         for widget in (self.offer,self.tray_offer):
             widget.set_label(f'Update available · {available}')
@@ -565,7 +568,6 @@ class Window(Gtk.ApplicationWindow):
             assert self.offer.get_visible() and self.tray_offer.get_visible()
             assert self.offer.get_label()=='Update available · 2.0.1'
             self.release_result('')
-            self.next_check=None
             assert not self.offer.get_visible() and not self.tray_offer.get_visible()
             assert not self.detail.get_selectable() and not self.detail.get_can_focus()
             desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
@@ -995,9 +997,10 @@ class Window(Gtk.ApplicationWindow):
 
         # Wait for a settled state, especially during automatic connection at login.
         if (not self.busy and (online or (mode=='offline' and guard is False))
-                and self.next_check is not None and time.monotonic()>=self.next_check):
-            self.next_check=None
-            worker(self.check_release)
+                and self.schedule is not None):
+            interval=self.schedule.due()
+            if interval is not None:
+                worker(self.check_release,interval)
 
     def execute(self,action):
         if self.busy:
