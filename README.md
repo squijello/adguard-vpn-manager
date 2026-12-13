@@ -1,17 +1,30 @@
-# VPN Manager for Linux
+# AdGuard VPN Manager for Linux
 
-An unofficial GTK 3 controller for AdGuard VPN CLI. Target: Ubuntu 24.04 and compatible Zorin desktops with systemd, cgroup v2, nftables and an AppIndicator host.
+A GTK desktop app for the AdGuard VPN command-line client. Search for a city, choose the fastest available server, switch locations, or connect automatically when you sign in to your desktop. The system tray shows the current protection state.
 
-**Test on a disposable desktop VM first.** Live authentication, tunnel routing, disconnection, updates, Tailscale and firewall enforcement still require integration testing. Do not rely on this beta for privacy. Use a local console. The firewall affects the entire computer.
+**Independent community project.** This application uses its own artwork. It is unaffiliated with AdGuard and has no endorsement from AdGuard. The vendor CLI is installed separately and is subject to its own terms.
 
-## Build and install
+## Install 1.0.0
 
-Run from the source directory.
+Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. The desktop tests used Zorin OS 18.2 on x86-64. Tailscale and a home network are optional.
 
-    python3 -m unittest -v
-    bash build.sh
-    (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_1.0.0~rc1_all.deb
+**Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
+
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.0/adguard-vpn-manager_1.0.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
+
+```bash
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.0.0_all.deb
+```
+
+The checksum checks file integrity. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
+
+## Build from source
+
+```bash
+python3 -m unittest -v
+bash build.sh
+(cd dist && sha256sum -c SHA256SUMS)
+```
 
 ## First launch
 
@@ -22,7 +35,7 @@ Run from the source directory.
 
 ### Moving from a previous installation
 
-If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. 1.0.0 RC1 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
+If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. Version 1.0 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
 
 - Manager upgrades keep saved city and guard preferences, autostart, enrollment and the manager profile. If an older manager has an autostart entry but no preferences file, its original Toronto default is retained.
 - First-run setup recognizes the per-user `adguard-vpn-login.service` file. Check the box and continue to disable that login job. Quit from the tray to leave it enabled. The manager never runs or deletes your old scripts. It leaves sudo rules and old account data alone. Review those separately after migration.
@@ -68,7 +81,7 @@ Removal keeps the shared vendor CLI, profile and preferences. A user autostart f
 
 ## Validation and releases
 
-Push and pull request builds run unit tests, package the app, install it, exercise simulated UI states under Xvfb and remove it. A matching v-prefixed version tag also publishes the package and SHA-256 file. No live credentials belong in CI.
+Push and pull request builds run unit tests, package the app, install it, exercise simulated UI states under Xvfb and remove it. Release builds publish the tested package and SHA-256 file together. No live credentials belong in CI.
 
 Before deployment verify browser login, observed city and public IP, IPv4 and IPv6 routing, local and tailnet DNS and access, tray reopen, intentional disconnect, connection failure, unexpected tunnel loss, reboot and removal in a VM. Check for direct traffic from outside the tunnel using an independent network capture. Mock tests alone cannot establish these properties.
 
@@ -88,10 +101,14 @@ The picker shows Fastest available first, followed by cities in ascending order 
 
 The list refreshes in the background on ordinary startup while signed in and disconnected, after sign-in and after an intentional disconnect. Automatic connection at login skips the startup refresh. The CLI contacts AdGuard using ordinary internet access. Never turn off protection solely to populate the list on an untrusted network. The list is saved under the desktop cache directory in avm/locations.json and remains available during protected sessions. A failed refresh preserves the previous list. If no list is available, open the picker while disconnected to retry. The first setup can proceed before a catalog is available.
 
-## 1.0.0 RC1 checks
+## Desktop indicators
 
 Green indicates a managed tunnel with an output drop policy. Amber calls for attention, including a connected tunnel with the switch off. Gray indicates no confirmed connection. The drop policy check cannot detect every possible extra accept rule. When disconnected the switch sets the next connection preference. While connected it reflects the live policy. The interface follows the desktop GTK theme. The window reserves space across its width for Settings even when collapsed. Height follows the visible content automatically. Manual resizing is disabled.
 
 The application, desktop launcher and icon share the ID io.github.squijello.VpnManager. A pinned shortcut to avm.desktop may need to be replaced. The user login file remains at ~/.config/autostart/avm.desktop so existing startup preferences continue working. The window and tray share the shield artwork. A teal keyhole indicates a protected connection, an amber exclamation mark signals attention and a grey dash indicates no confirmed connection. During a server switch the tray shows a grey shield with three dots. All artwork is original. During a slow city lookup the window displays the verified connection details and adds the city when confirmed.
 
-See [release checks](RELEASE-CHECKS.md) for outstanding tests.
+See [release checks](RELEASE-CHECKS.md) for test coverage and remaining limits.
+
+## Licence
+
+The manager and original artwork are distributed under [`GPL-3.0-only`](LICENSE). See [COPYRIGHT](COPYRIGHT). The separately installed AdGuard VPN CLI and vendor trademarks are excluded.

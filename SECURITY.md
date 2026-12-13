@@ -1,6 +1,6 @@
 # Security notes
 
-This unofficial beta changes system-wide networking. Use a trusted single-user computer and a local console. The active profile and its subscription are shared across authorized desktop accounts.
+This unofficial desktop app changes system-wide networking. Use a trusted single-user computer and a local console. The active profile and its subscription are shared across authorized desktop accounts.
 
 ## Privilege boundary
 
@@ -18,7 +18,7 @@ The installer is pinned to AdguardTeam/AdGuardVPNCLI commit ec31dc136b755184ec84
 
 Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and always permits the VPN service and can allow private networks and the active Tailscale service according to Settings. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The app contacts api.ipify.org through the tunnel for IPv4 verification. A cached IP does not prove continuous connectivity.
 
-Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Before opening the repository, enable a private vulnerability reporting route and test it.
+Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Use the Security tab’s private reporting option when available. If unavailable, open an issue asking for a private contact without disclosing technical details.
 
 ## Repair of a user-owned CLI
 
@@ -28,7 +28,7 @@ The independent root authorization boundary is a hardcoded SHA-256 allowlist cov
 
 The former directory is retained under /opt/.avm-before-*/adguardvpn_cli in a root-private folder. Treat its contents as untrusted. Its signature and optional bash-completion.sh remain there, so integrations sourcing that script from the old path may need reconfiguration. No profiles or login jobs are moved. The exchange does not restart or attest an already-running tunnel.
 
-## 1.0.0 RC1 status and location data
+## Connection status and location data
 
 The interface sends a single fixed L byte over the authorized monitor pipe to request a background refresh. This requires no additional authentication prompt. The monitor checks for an unguarded, signed-in, disconnected state first. The fixed locations action is available to the same authorized local accounts as status. It accepts no user-supplied CLI arguments. The helper checks for tun0 and both known firewall tables before starting a refresh. It does not change the firewall or disconnect a tunnel. The list is stored in the user's desktop cache and is treated as untrusted input. Validated names are passed as a single argument. Fastest available maps to the CLI's fixed --fastest option.
 

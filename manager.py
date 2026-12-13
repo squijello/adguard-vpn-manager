@@ -138,7 +138,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  1.0.0 RC1')
+        about=Gtk.Label(label='Unofficial client  ·  1.0.0')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.restore_controls=[]

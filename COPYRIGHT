@@ -1,0 +1,8 @@
+AdGuard VPN Manager
+Copyright (c) 2026 squijello and AdGuard VPN Manager contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+Source: https://github.com/squijello/adguard-vpn-manager
+The manager and its original artwork are licensed under GPL-3.0-only.
+The complete licence is installed in /usr/share/doc/adguard-vpn-manager/LICENSE.
+The separately installed AdGuard VPN CLI and AdGuard trademarks are excluded.

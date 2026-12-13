@@ -7,6 +7,9 @@ mkdir -p dist
 root=$(mktemp -d)
 chmod 755 "$root"
 trap 'rm -rf "$root"' EXIT
+install -Dm644 LICENSE "$root/usr/share/doc/adguard-vpn-manager/LICENSE"
+install -Dm644 COPYRIGHT "$root/usr/share/doc/adguard-vpn-manager/copyright"
+install -Dm644 SECURITY.md "$root/usr/share/doc/adguard-vpn-manager/SECURITY.md"
 install -Dm755 backend.py "$root/usr/lib/avm/backend"
 install -Dm755 control.py "$root/usr/lib/avm/control"
 install -Dm755 access.py "$root/usr/lib/avm/access"
