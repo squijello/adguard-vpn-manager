@@ -58,4 +58,16 @@ class Permissions(unittest.TestCase):
             fetch.return_value.stdout=b'fixture'
             b.install_cli()
         self.assertEqual(run.call_args.kwargs['data'],'fixture')
+        self.assertEqual(run.call_args.kwargs['umask'],0o022)
         check.assert_called_once()
+
+    def test_shared_installer_permissions(self):
+        with TemporaryDirectory() as tmp:
+            old=os.umask(0o077)
+            self.addCleanup(os.umask,old)
+            shared=Path(tmp)/'shared'
+            private=Path(tmp)/'private'
+            b.run('mkdir',str(shared),umask=0o022)
+            b.run('mkdir',str(private))
+            self.assertEqual(shared.stat().st_mode & 0o777,0o755)
+            self.assertEqual(private.stat().st_mode & 0o777,0o700)

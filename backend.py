@@ -69,14 +69,14 @@ def install_cli():
                     capture_output=True,timeout=30,check=True).stdout
     if hashlib.sha256(script).hexdigest() != INSTALL_SHA256:
         raise RuntimeError('Installer checksum mismatch. Nothing was executed.')
-    run('sh','-s','--','-v','-o','/usr/local/bin','-a','y',data=script.decode(),timeout=180)
+    run('sh','-s','--','-v','-o','/usr/local/bin','-a','y',data=script.decode(),timeout=180,umask=0o022)
     check_cli()
 
 
-def run(*args, check=True, data=None, timeout=25, merge=False):
+def run(*args, check=True, data=None, timeout=25, merge=False, umask=-1):
     if args[0] == CLI:
         check_cli()
-    p = sp.run(args, input=data, stdout=sp.PIPE, stderr=sp.STDOUT if merge else sp.PIPE, text=True, env=ENV, timeout=timeout)
+    p = sp.run(args, input=data, stdout=sp.PIPE, stderr=sp.STDOUT if merge else sp.PIPE, text=True, env=ENV, timeout=timeout, umask=umask)
     if check and p.returncode:
         raise RuntimeError((p.stderr or p.stdout or f'{args[0]} failed').strip()[-500:])
     return p.stdout.strip()
@@ -691,7 +691,9 @@ def perform(action, city, switch, lan='on', ts='auto'):
                 if proc.wait():
                     raise RuntimeError('Sign-in failed or expired')
         else:
-            run(CLI,action,data='y\n',timeout=180)
+            run(CLI,action,data='y\n',timeout=180,umask=0o022 if action=='update' else -1)
+            if action=='update':
+                check_cli()
     else:
         raise ValueError('Unknown operation')
     if action=='off':
