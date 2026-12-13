@@ -95,6 +95,7 @@ import socket as s
 from contextlib import closing
 with closing(s.socket(s.AF_INET,s.SOCK_DGRAM)) as v4:
     v4.setsockopt(s.SOL_SOCKET,s.SO_BROADCAST,1)
+    v4.setsockopt(s.SOL_SOCKET,s.SO_BINDTODEVICE,b"wired\0")
     v4.bind(('',68))
     request=b'\x01'+bytes(235)+bytes.fromhex('63825363350103ff')
     v4.sendto(request,('255.255.255.255',67))
