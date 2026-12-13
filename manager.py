@@ -9,6 +9,7 @@ import gi
 
 # avm runs with Python isolated mode. Only load the packaged desktop module.
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'lib/avm'))
+import locations
 import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
@@ -18,9 +19,9 @@ from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 def helper(action, *args):
     if action in ('allow','revoke'):
         return ['/usr/bin/pkexec','/usr/lib/avm/access',action]
-    if action in ('watch','status','off'):
+    if action in ('watch','status','off','locations'):
         args=()
-    program = 'control' if action in ('watch','status','on','off','guard','autoconnect','network') else 'backend'
+    program = 'control' if action in ('watch','status','locations','on','off','guard','autoconnect','network') else 'backend'
     return ['/usr/bin/pkexec','/usr/lib/avm/'+program,action,*args]
 
 
@@ -84,9 +85,22 @@ class Window(Gtk.ApplicationWindow):
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
         box.set_margin_top(10)
         settings.add(box)
-        self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='City for next connection')
-        box.add(Gtk.Label(label='City for next connection',xalign=0))
-        box.add(self.city)
+        self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
+        self.catalog=[]
+        self.loading=False
+        self.pickers=[]
+        if not smoke:
+            try:
+                rows=json.loads(self.catalog_file.read_text())
+                if isinstance(rows,list) and all(isinstance(r,list) and len(r)==4 and
+                        all(isinstance(field,str) and len(field)<=80 for field in r)
+                        and locations.valid(r[0]) for r in rows):
+                    self.catalog=rows
+            except (OSError,ValueError):
+                pass
+        self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='Location for next connection')
+        box.add(Gtk.Label(label='Location for next connection',xalign=0))
+        box.add(self.picker(self.city))
         self.city_signal=self.city.connect('changed',self.city_changed)
         box.add(Gtk.Separator())
         box.add(Gtk.Label(label='Kill switch exceptions',xalign=0))
@@ -111,7 +125,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 7')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 8')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -140,6 +154,120 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
+    def picker(self,entry):
+        row=Gtk.Box(spacing=6)
+        entry.set_width_chars(14)
+        entry.set_max_length(63)
+        row.pack_start(entry,True,True,0)
+        button=Gtk.MenuButton()
+        button.set_image(Gtk.Image.new_from_icon_name('pan-down-symbolic',Gtk.IconSize.BUTTON))
+        button.set_tooltip_text('Choose a VPN location')
+        button.get_accessible().set_name('Choose a VPN location')
+        row.add(button)
+        pop=Gtk.Popover.new(button)
+        button.set_popover(pop)
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        box.set_border_width(10)
+        pop.add(box)
+        search=Gtk.SearchEntry(placeholder_text='Search city, country or code')
+        box.add(search)
+        view=Gtk.ScrolledWindow()
+        view.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        view.set_size_request(290,185)
+        items=Gtk.ListBox()
+        items.set_selection_mode(Gtk.SelectionMode.NONE)
+        view.add(items)
+        box.add(view)
+        note=Gtk.Label(wrap=True,max_width_chars=35,xalign=0)
+        box.add(note)
+        refresh=Gtk.Button(label='Refresh locations')
+        box.add(refresh)
+        def choose(_,item):
+            entry.set_text(item.destination)
+            pop.popdown()
+        def render(*_):
+            for item in items.get_children():
+                items.remove(item)
+            query=locations.search_key(search.get_text().strip())
+            rows=[[locations.FASTEST,'','','']]
+            current=entry.get_text().strip()
+            if (locations.valid(current) and current!=locations.FASTEST and
+                    not any(current.casefold()==r[0].casefold() for r in self.catalog)):
+                rows.append([current,'Selected','',''])
+            for city,country,code,ping in rows+self.catalog:
+                if query not in locations.search_key(' '.join((city,country,code))):
+                    continue
+                item=Gtk.ListBoxRow()
+                item.destination=city
+                label=Gtk.Label(label=' · '.join(filter(None,(city,country,ping))),xalign=0,
+                                wrap=True,max_width_chars=32)
+                label.set_margin_top(6)
+                label.set_margin_bottom(6)
+                item.add(label)
+                items.add(item)
+            if not items.get_children():
+                empty=Gtk.ListBoxRow(activatable=False)
+                empty.add(Gtk.Label(label='No matches'))
+                items.add(empty)
+            items.show_all()
+            view.get_vadjustment().set_value(0)
+        def opened(*_):
+            search.set_text('')
+            render()
+            search.grab_focus()
+            blocked=self.info.get('mode') in ('online','checking','external') or self.info.get('guard')
+            refresh.set_sensitive(not self.loading and not blocked)
+            if self.loading:
+                note.set_text('Loading locations…')
+            elif blocked:
+                note.set_text('Saved list · Refresh while disconnected.' if self.catalog else
+                              'Refresh while disconnected, or type a city in the field.')
+            else:
+                note.set_text('Saved locations and last measured latency.' if self.catalog else
+                              'Refresh after sign-in to load available locations.')
+        items.connect('row-activated',choose)
+        search.connect('search-changed',render)
+        pop.connect('show',opened)
+        refresh.connect('clicked',self.refresh_catalog)
+        entry.location_menu=(search,items,render)
+        self.pickers.append((render,note,refresh))
+        box.show_all()
+        return row
+
+    def refresh_catalog(self,*_):
+        if self.loading:
+            return
+        self.loading=True
+        for _,note,button in self.pickers:
+            button.set_sensitive(False)
+            note.set_text('Loading locations…')
+        worker(self.fetch_catalog)
+
+    def fetch_catalog(self):
+        try:
+            result=sp.run(helper('locations'),capture_output=True,text=True,timeout=120)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip()[-200:] or 'Authorization cancelled.')
+            rows=json.loads(result.stdout)
+        except (RuntimeError,OSError,sp.SubprocessError,ValueError) as exc:
+            GLib.idle_add(self.catalog_done,[],str(exc))
+        else:
+            GLib.idle_add(self.catalog_done,rows,'')
+
+    def catalog_done(self,rows,error):
+        self.loading=False
+        if rows:
+            self.catalog=rows
+            try:
+                self.catalog_file.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                self.catalog_file.write_text(json.dumps(rows))
+            except OSError:
+                error='Locations loaded, but could not save the list.'
+        for render,note,button in self.pickers:
+            render()
+            button.set_sensitive(True)
+            note.set_text(error or f'{len(rows)} locations · Last measured latency')
+
     def setup_page(self):
         page=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         self.stack.add_named(page,'setup')
@@ -152,12 +280,12 @@ class Window(Gtk.ApplicationWindow):
         page.add(self.cli_note)
         old_profile=Path(GLib.get_user_data_dir())/'adguardvpn-cli'
         if old_profile.is_dir():
-            explain('Your existing personal profile stays separate. Sign in again when prompted.')
-        explain('Choose a server city. The VPN and its account are shared on this computer. The kill switch starts enabled.')
+            explain('Your personal profile stays separate. Sign in again when prompted.')
+        explain('Choose a location for this computer. The VPN account is shared and the kill switch starts on.')
         self.destination=Gtk.Entry(placeholder_text='Server city, for example Toronto')
         self.destination.set_max_length(63)
-        self.destination.set_text(onboarding.legacy_city(Path('/usr/local/bin/vpn-on')))
-        page.add(self.destination)
+        self.destination.set_text(onboarding.legacy_city(Path('/usr/local/bin/vpn-on')) or locations.FASTEST)
+        page.add(self.picker(self.destination))
         self.retire=Gtk.CheckButton(label='Disable previous VPN login service')
         self.retire.set_no_show_all(True)
         page.add(self.retire)
@@ -180,9 +308,9 @@ class Window(Gtk.ApplicationWindow):
             self.next.set_sensitive(False)
             return None
         self.cli_note.set_text({
-            'ready':'AdGuard CLI detected. The manager uses its own sign-in.',
-            'missing':'You can install AdGuard CLI after setup with administrator approval.',
-            'review':'Your account can change the installed CLI. Verify it before switching startup services.'
+            'ready':'AdGuard CLI is ready.',
+            'missing':'Install AdGuard CLI after setup with administrator approval.',
+            'review':'Verify your existing CLI before switching.'
         }[state])
         self.retire.set_sensitive(state!='review')
         self.next.set_label('Verify and secure CLI…' if state=='review' else 'Continue')
@@ -190,7 +318,7 @@ class Window(Gtk.ApplicationWindow):
 
     def secure_setup(self):
         if self.confirm('Verify and secure AdGuard CLI?',
-                'Fetch AdGuard’s public key and verify the installed release. With administrator approval, replace the CLI directory with a protected copy of the verified executable. The original folder, including shell completion and signature, stays in a private backup under /opt. Startup stays unchanged.',
+                'Check AdGuard’s signature and install a protected copy. The original folder stays backed up under /opt. Startup is unchanged.',
                 'Verify'):
             self.next.set_sensitive(False)
             self.cli_note.set_text('Verifying the AdGuard signature…')
@@ -228,7 +356,7 @@ class Window(Gtk.ApplicationWindow):
             return None
         self.retire.set_visible(enabled)
         if enabled:
-            self.notice.set_text('To continue, disable the old startup job. Your current connection stays active. Restart the computer to end the old session. No scripts or credentials will be deleted.')
+            self.notice.set_text('Restart after setup. Your current VPN stays active until then. After restarting, connect manually to restore protection.')
         else:
             self.notice.set_text('You can enable automatic connection and passwordless controls later.')
         return enabled
@@ -284,6 +412,16 @@ class Window(Gtk.ApplicationWindow):
                     disable.assert_not_called()
                     self.setup_result("Authorization cancelled.")
                     assert "Startup was not changed" in self.notice.get_text()
+                self.catalog=[['New York','United States','US','46 ms'],['Toronto','Canada','CA','18 ms']]
+                search,items,render=self.destination.location_menu
+                for term,target in [('can','Toronto'),('US','New York'),('fast','Fastest available')]:
+                    search.set_text(term)
+                    render()
+                    results=items.get_children()
+                    assert len(results)==1,term
+                    items.emit('row-activated',results[0])
+                    assert self.destination.get_text()==target
+                print('Location picker search, country codes and fastest selection verified')
                 self.destination.set_text('')
                 self.finish_setup()
                 assert self.stack.get_visible_child_name()=='setup'
@@ -307,6 +445,8 @@ class Window(Gtk.ApplicationWindow):
                 print('Tray startup, manual activation and login attention checks passed')
             else:
                 assert self.get_visible()
+            self.show_state(dict(mode='checking',guard=True))
+            assert self.action=='off' and self.tray.get_icon()==APP_ID+'-tray-alert'
             for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
@@ -449,6 +589,10 @@ class Window(Gtk.ApplicationWindow):
     def confirm(self,title,detail,button):
         dialog=Gtk.MessageDialog(transient_for=self,modal=True,text=title)
         dialog.format_secondary_text(detail)
+        for child in dialog.get_message_area().get_children():
+            if isinstance(child,Gtk.Label):
+                child.set_max_width_chars(42)
+                child.set_line_wrap(True)
         dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
         dialog.add_button(button,Gtk.ResponseType.OK)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
@@ -518,6 +662,7 @@ class Window(Gtk.ApplicationWindow):
             'external':('Managed elsewhere','status','Monitoring automatically'),
             'install':('Setup','install','Install AdGuard CLI'),
             'login':('Sign in required','login','Sign in'),
+            'checking':('Checking connection','off','Disconnect'),
             'online':('Connected','off','Disconnect'),
             'offline':('Disconnected','on','Connect'),
             'error':('Status unknown','status','Check status')}[mode]
@@ -526,7 +671,9 @@ class Window(Gtk.ApplicationWindow):
             detail='Sign in through your browser to use the manager profile.'
         elif mode=='install':
             detail='Install the AdGuard CLI to get started.'
-        if online:
+        if mode=='checking':
+            detail='Verifying internet access through the VPN…'
+        elif online:
             pending=info.get('metadata') in ('timeout','pending')
             city=info['city'].title() or ('' if pending else 'Location unconfirmed')
             protection='Kill switch active' if guard else 'Kill switch off'
@@ -557,11 +704,11 @@ class Window(Gtk.ApplicationWindow):
         self.icon.set_from_icon_name(APP_ID+'-'+state,Gtk.IconSize.DIALOG)
         self.tray.set_icon_full(APP_ID+'-tray-'+state,title+' · '+detail.split('\n')[0])
         self.logout.set_sensitive(mode=='offline' and not guard)
-        self.update.set_visible(bool(info.get('update')))
-        prefix='Disconnect first to update CLI to ' if online else 'Update CLI to '
+        self.update.set_visible(bool(info.get('update')) and mode=='offline')
+        prefix='Update CLI to '
         self.update.set_label(prefix+info.get('update',''))
         self.update.set_sensitive(mode=='offline' and not guard)
-        if self.auto:
+        if self.auto and mode!='checking':
             self.auto=False
             if action=='on':
                 self.execute('autoconnect')

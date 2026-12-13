@@ -5,7 +5,7 @@ import sys
 
 
 def validated(args):
-    if args in (['watch'], ['status'], ['off']):
+    if args in (['watch'], ['status'], ['locations'], ['off']):
         return args
     if len(args)==5 and args[0] in ('on','autoconnect','guard','network'):
         if args[2] in ('on','off') and args[3] in ('on','off') and args[4] in ('auto','off'):

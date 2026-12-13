@@ -13,10 +13,12 @@ import re
 import subprocess as sp
 import sys
 import time
+import tempfile
 
 ROOT = Path('/var/lib/avm')
 if __name__ == '__main__':
     sys.path.insert(0, '/usr/lib/avm')
+import locations
 from cli_trust import CLI, trusted_path, check_cli, secure_cli
 TABLE = 'inet avm_guard'
 UNIT = 'avm-tunnel.service'
@@ -80,8 +82,8 @@ def run(*args, check=True, data=None, timeout=25, merge=False):
 
 
 def location(value):
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 .,'()-]{0,62}", value):
-        raise ValueError('Enter a city name in English.')
+    if not locations.valid(value):
+        raise ValueError('Choose a valid VPN location.')
     return value
 
 
@@ -218,27 +220,90 @@ def tunnel_key():
     raise TunnelPending('No live AdGuard process in the VPN service group.')
 
 
+RUNTIME = Path('/run/avm')
+
+
+def destination_args(city):
+    return ['--fastest'] if city == locations.FASTEST else ['-l', location(city)]
+
+
+def session(key):
+    # /run resets at boot. Include process start ticks to guard against PID reuse.
+    interface, pid = key
+    start = Path('/proc',pid,'stat').read_text().rsplit(')',1)[1].split()[19]
+    return [interface,pid,start]
+
+
+def cached_city(key,age_limit=300):
+    try:
+        record=json.loads((RUNTIME/'location.json').read_text())
+        if record['session']==session(key) and 0 <= time.clock_gettime(time.CLOCK_BOOTTIME)-record['time'] < age_limit:
+            return record['city']
+    except (OSError,KeyError,ValueError,TypeError,IndexError):
+        pass
+    return ''
+
+
+def runtime():
+    RUNTIME.mkdir(mode=0o700,exist_ok=True)
+    st=RUNTIME.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid or st.st_mode & 0o077:
+        raise RuntimeError('Unsafe runtime directory.')
+
+
+def lookup_city(key):
+    runtime()
+    with (RUNTIME/'location.lock').open('a') as lock:
+        if not try_lock(lock):
+            return None
+        if tunnel_key()!=key:
+            raise TunnelPending('Tunnel changed before location lookup.')
+        identity=session(key)
+        saved=cached_city(key,240)
+        if saved:
+            return saved
+        result=cli_status(timeout=45)
+        if result['mode']!='online' or tunnel_key()!=key or session(key)!=identity:
+            raise TunnelPending('Tunnel changed during location lookup.')
+        city=result['city']
+        record=dict(session=identity,city=city,time=time.clock_gettime(time.CLOCK_BOOTTIME))
+        with tempfile.NamedTemporaryFile(mode='w',dir=RUNTIME,delete=False) as out:
+            json.dump(record,out)
+        os.replace(out.name,RUNTIME/'location.json')
+        return city
+
+
 def inspect(cache=None):
-    key = tunnel_key()
+    key=tunnel_key()
     if key is None:
         if cache is not None:
+            # Only disconnected status carries the update offer. Avoid starting
+            # another network check every eight seconds while the UI is idle.
+            stamp=(ROOT/'command.lock').stat().st_mtime_ns if (ROOT/'command.lock').exists() else None
+            if ('offline' in cache and cache['stamp']==stamp and
+                    time.monotonic()<cache['until']):
+                return cache['offline'].copy()
             cache.clear()
-        state = cli_status()
-        if state['mode'] == 'online':
+        state=cli_status()
+        if state['mode']=='online':
             raise TunnelPending('Waiting for a verified manager tunnel.')
+        if cache is not None and state['mode']=='offline':
+            cache.update(offline=state.copy(),until=time.monotonic()+120,stamp=stamp)
         return state
-    if cache is not None and cache.get('key') == key and time.monotonic() < cache['until']:
-        return cache['info'].copy()
-    try:
-        info = cli_status(timeout=3)
-    except StatusTimeout:
-        # A working data path can outlive an unresponsive metadata query.
-        info = dict(mode='online', city='', update='', metadata='timeout', ip=public_ip())
-    if info['mode'] != 'online' or tunnel_key() != key:
-        raise TunnelPending('Tunnel changed during verification. Checking again.')
-    if cache is not None:
+    if cache is not None and cache.get('key')!=key:
         cache.clear()
-        cache.update(key=key, until=time.monotonic()+300, info=info.copy())
+        cache['key']=key
+    # The watch loop probes outside the command lock. Standalone checks and
+    # connect must verify the data path before returning online.
+    if cache is not None:
+        return dict(mode='checking',city='',update='')
+    ip=public_ip()
+    city=cached_city(key)
+    if tunnel_key()!=key:
+        raise TunnelPending('Tunnel changed during verification. Checking again.')
+    info=dict(mode='online',city=city,update='',ip=ip)
+    if not city:
+        info['metadata']='unconfirmed'
     return info
 
 
@@ -251,14 +316,7 @@ def cli_status(timeout=25):
         return {'mode':'install'}
     try:
         status = run(CLI, 'status', check=False, data='', merge=True, timeout=timeout)
-    except sp.TimeoutExpired as exc:
-        # Some builds print the status before finishing other work. Only
-        # accept a complete online line, and still require a bound probe.
-        output = (exc.stdout or b'').decode('utf-8', 'replace')
-        complete = output.rpartition('\n')[0]
-        match = CONNECTED.search(ANSI.sub('', complete))
-        if timeout == 3 and match:
-            return dict(mode='online', city=match[1], update='', ip=public_ip())
+    except sp.TimeoutExpired:
         raise StatusTimeout(f'AdGuard did not answer the status check within {timeout} seconds.') from None
     status = ANSI.sub('', status)
     match = CONNECTED.search(status)
@@ -371,6 +429,26 @@ def verify_connection():
         time.sleep(.5)
 
 
+def location_list():
+    # Read-only queries never acquire the tunnel control lock or change firewall policy.
+    tables=run('nft','list','tables').splitlines()
+    if (Path('/sys/class/net/tun0').exists() or
+            any(table in tables for table in
+                ('table inet avm_guard','table inet adguard_killswitch'))):
+        raise RuntimeError('Refresh locations only while disconnected.')
+    runtime()
+    with (RUNTIME/'list.lock').open('a') as lock:
+        if not try_lock(lock):
+            raise RuntimeError('A location refresh is already running.')
+        try:
+            data=run(CLI,'list-locations',data='',timeout=60)
+        except RuntimeError:
+            raise RuntimeError('Could not load locations. Check CLI installation and sign-in.') from None
+        except sp.TimeoutExpired:
+            raise RuntimeError('Location request timed out. Refresh when disconnected.') from None
+        return locations.parse(data)
+
+
 def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
     if lan not in ('on','off') or ts not in ('auto','off'):
         raise ValueError('Invalid kill-switch exceptions')
@@ -378,10 +456,15 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
     os.chdir(ROOT)
+    if action=='locations':
+        print(json.dumps(location_list()))
+        return
     with open('lock','a') as lock, open('command.lock','a') as command:
         if action=='watch':
             return watch(lock)
         with foreground(lock, command):
+            if action not in ('status','network','guard'):
+                os.utime(command.fileno())
             return perform(action, city, switch, lan, ts)
 
 
@@ -422,53 +505,72 @@ def poll_snapshot(lock, cache=None):
 
 
 def refresh_city(info, cache, pool):
-    # Only the monitor owns the cache. The worker returns metadata alone.
-    if info.get('metadata') != 'timeout':
-        return
-    lookup = cache.get('lookup')
-    if lookup is None:
-        cache['lookup'] = pool.submit(cli_status, timeout=45)
-        info['metadata'] = 'pending'
-    elif not lookup.done():
-        info['metadata'] = 'pending'
-    else:
+    key=cache['key']
+    saved=cached_city(key)
+    if saved:
+        info['city']=saved
+        if cached_city(key,240):
+            cache.pop('lookup',None)
+            cache.pop('retry',None)
+            return
+    now=time.monotonic()
+    lookup=cache.get('lookup')
+    if lookup is not None and lookup.done():
         del cache['lookup']
         try:
-            result = lookup.result()
-        except (StatusTimeout, TunnelPending):
-            result = {}
-        if tunnel_key() != cache['key']:
-            raise TunnelPending('Tunnel changed during location check.')
-        if result.get('mode') == 'online':
-            info.update(city=result['city'], update=result['update'])
-            info.pop('metadata')
+            city=lookup.result()
+        except (OSError,RuntimeError,sp.SubprocessError,ValueError):
+            cache['retry']=now+60
         else:
-            info['metadata'] = 'unconfirmed'
-            cache['until'] = time.monotonic()+60
-        cache['info'] = {k:v for k,v in info.items() if k not in ('guard','lan','tailscale')}
+            if city:
+                if tunnel_key()!=key:
+                    raise TunnelPending('Tunnel changed during location lookup.')
+                info['city']=city
+                return
+            cache['retry']=now+3
+    if 'lookup' not in cache and now>=cache.get('retry',0):
+        cache['lookup']=pool.submit(lookup_city,key)
+    if not saved:
+        info['metadata']='pending' if 'lookup' in cache else 'unconfirmed'
+
+
+def refresh_path(info,cache,pool):
+    # Never reuse an address as proof after tunnel replacement or a failed probe.
+    now=time.clock_gettime(time.CLOCK_BOOTTIME)
+    probe=cache.get('probe')
+    if probe is not None and probe.done():
+        del cache['probe']
+        cache.pop('ip',None)
+        ip=probe.result()
+        if tunnel_key()!=cache['key']:
+            raise TunnelPending('Tunnel changed during IP check.')
+        cache.update(ip=ip,verified=cache['requested'])
+    age=now-cache.get('verified',0)
+    if 'probe' not in cache and ('ip' not in cache or age>=30):
+        cache['requested']=now
+        cache['probe']=pool.submit(public_ip)
+    if 'ip' in cache and age<45:
+        info.update(mode='online',ip=cache['ip'])
+        refresh_city(info,cache,pool)
 
 
 def watch(lock):
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        monitor(lock, pool)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        monitor(lock,pool)
 
 
-def monitor(lock, pool):
-    cache = {}
+def monitor(lock,pool):
+    cache={}
     while True:
-        started = time.monotonic_ns()
+        started=time.monotonic_ns()
         try:
-            info = poll_snapshot(lock, cache)
+            info=poll_snapshot(lock,cache)
             if info is None:
                 time.sleep(1)
                 continue
-            if info['mode']=='online' and 'ip' not in info:
-                info['ip']=public_ip()
-                if 'info' in cache:
-                    cache['info']['ip']=info['ip']
-            if info['mode']=='online':
-                refresh_city(info, cache, pool)
-            else:
+            if info['mode']=='checking':
+                refresh_path(info,cache,pool)
+            elif info['mode']!='offline':
                 cache.clear()
         except Exception as exc:
             cache.clear()
@@ -478,13 +580,12 @@ def monitor(lock, pool):
                 active=None
             info=dict(mode='error',error=str(exc),guard=active)
         try:
-            print(json.dumps(dict(info, started=started)),flush=True)
+            print(json.dumps(dict(info,started=started)),flush=True)
         except BrokenPipeError:
-            # The UI closed. Avoid a second flush into a closed pipe at exit.
-            with open(os.devnull, "w") as sink:
-                os.dup2(sink.fileno(), sys.stdout.fileno())
+            with open(os.devnull,'w') as sink:
+                os.dup2(sink.fileno(),sys.stdout.fileno())
             return
-        time.sleep(8)
+        time.sleep(0.5 if 'probe' in cache else 8)
 
 
 def perform(action, city, switch, lan='on', ts='auto'):
@@ -556,7 +657,7 @@ if __name__=='__main__':
         if sys.argv[1:]==['launch']:
             secure_profile()
             check_cli()
-            os.execve(CLI,[CLI,'connect','-4','-l',location((ROOT/'city').read_text().strip()),'-y'],ENV)
+            os.execve(CLI,[CLI,'connect','-4',*destination_args((ROOT/'city').read_text().strip()),'-y'],ENV)
         main(*sys.argv[1:])
     except Exception as exc:
         print(str(exc),file=sys.stderr)

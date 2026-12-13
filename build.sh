@@ -13,6 +13,7 @@ install -Dm755 access.py "$root/usr/lib/avm/access"
 install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/io.github.squijello.avm.policy"
 install -Dm644 onboarding.py "$root/usr/lib/avm/onboarding.py"
 install -Dm644 cli_trust.py "$root/usr/lib/avm/cli_trust.py"
+install -Dm644 locations.py "$root/usr/lib/avm/locations.py"
 install -Dm755 manager.py "$root/usr/bin/avm"
 app_id=io.github.squijello.VpnManager
 for icon in icons/avm*.svg; do

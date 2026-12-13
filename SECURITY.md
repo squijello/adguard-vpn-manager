@@ -27,3 +27,9 @@ First-run setup checks the CLI before it can disable legacy startup. Repair supp
 The independent root authorization boundary is a hardcoded SHA-256 allowlist covering only 69abfcc6ca2e0c80236f59d06ca565ab59edfca912ceba3eab401c93a890f683 (CLI 1.7.12, signature and digest reported during laptop testing). Reproduce the digest from a verified vendor release before public distribution. The administrator-only helper accepts no caller-selected paths or hashes. It checks a fresh read, stages only matching bytes in a new file, rechecks the staged file and exchanges directories atomically. It never executes the original file or changes its ownership. Routine passwordless controls cannot authorize this operation.
 
 The former directory is retained under /opt/.avm-before-*/adguardvpn_cli in a root-private folder. Treat its contents as untrusted. Its signature and optional bash-completion.sh remain there, so integrations sourcing that script from the old path may need reconfiguration. No profiles or login jobs are moved. The exchange does not restart or attest an already-running tunnel.
+
+## Beta 8 status and location data
+
+The fixed locations action is available to the same authorized local accounts as status. It accepts no user-supplied CLI arguments. The helper checks for tun0 and both known firewall tables before starting a refresh. It does not change the firewall or disconnect a tunnel. The list is stored in the user's desktop cache and is treated as untrusted input. Validated names are passed as a single argument. Fastest available maps to the CLI's fixed --fastest option.
+
+Root-private /run/avm holds a location record and advisory locks. The record can supply a display name only. Online status, active protection and update availability do not come from this record.

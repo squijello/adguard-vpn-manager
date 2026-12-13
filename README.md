@@ -11,18 +11,18 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta7_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta8_all.deb
 
 ## First launch
 
-1. Open **AdGuard VPN Manager**. Enter a supported server city in English. Check any suggestion taken from an old connection script. You can change the city later under Settings.
+1. Open **AdGuard VPN Manager**. Choose Fastest available or a supported city. Check any suggestion taken from an old connection script. You can change the city later under Settings.
 2. Authorize monitoring. The manager reuses a trusted CLI at `/usr/local/bin/adguardvpn-cli`. If it is absent, **Install** requests administrator approval. See [security notes](SECURITY.md) before installing.
 3. Select **Sign in** when prompted and complete the browser flow. The manager uses a machine-wide account. The personal CLI profile stays separate. No credentials are copied.
 4. Choose **Connect**. Confirm the city, tunnel and kill switch. Direct internet is available during setup. Enabling **Connect at login** is optional. Automatic startup can prompt unless you enable the optional permission below.
 
 ### Moving from a previous installation
 
-If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. Beta 7 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
+If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. Beta 8 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
 
 - Manager upgrades keep saved city and guard preferences, autostart, enrollment and the manager profile. If an older manager has an autostart entry but no preferences file, its original Toronto default is retained.
 - First-run setup recognizes the per-user `adguard-vpn-login.service` file. Check the box and continue to disable that login job. Quit from the tray to leave it enabled. The manager never runs or deletes your old scripts. It leaves sudo rules and old account data alone. Review those separately after migration.
@@ -74,15 +74,21 @@ Before deployment verify browser login, observed city and public IP, IPv4 and IP
 
 ## Monitoring a connected tunnel
 
-The tray rechecks the service, AdGuard executable in the unit cgroup, interface, IPv4 route and guard table on each poll. It reuses city, update and IP details for up to five minutes for the same interface index and process. A fresh status command bypasses that cache. When AdGuard's connected status query takes over three seconds, the manager requires a successful IPv4 probe bound to tun0 and rechecks the tunnel identity. It can use a complete connection line emitted before the timeout. A partial line cannot confirm the city. While connected, the tray gives a slow city lookup another 45 seconds in the background without holding the control lock. Results apply only to the same tunnel. An inconclusive lookup leaves the city unconfirmed and retries after a minute. This is a point-in-time connectivity check, not a continuous leak test. Without a live managed tunnel, the normal CLI timeout still applies.
+The tray checks the service, process, interface, IPv4 route and guard on each poll. It checks the public IPv4 address via api.ipify.org bound to tun0 in a background worker, initially and roughly every 30 seconds. Checking connection means internet access has not yet been verified. A fresh terminal status command still probes tun0 and can take up to the network timeout. These checks sample connectivity and cannot rule out transient leaks.
 
+The CLI can take 27 seconds to report a city. Tracing showed attempts to bind to the physical Wi-Fi interface before it contacted the local VPN socket. The manager grants no new network exception. A single background CLI lookup gets up to 45 seconds. Confirmed cities are shared under /run/avm for the same interface index, PID and process start time. Refresh starts after four minutes and confirmation expires at five minutes. The configured destination is never substituted for the connected city. A standalone status check without a confirmed city reports unconfirmed and does not start a lookup. Leave the tray running for updates.
 
-## Beta 6 checks
+CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
+
+## Choosing a location
+
+Use the arrow beside the location in setup or Settings. Select Fastest available to let AdGuard choose on each connection, or type a city. Selecting a different city applies on the next connection. A saved list can be searched by city, country or ISO code. Ping estimates reflect the last refresh.
+
+While signed in and intentionally disconnected, choose Refresh locations. The CLI contacts AdGuard using ordinary internet access. Never turn off protection solely to populate the list on an untrusted network. The list is saved under the desktop cache directory in avm/locations.json and remains available during protected sessions. A failed refresh preserves the previous list. The first setup can proceed before a catalog is available.
+
+## Beta 8 checks
 
 Green indicates a managed tunnel with an output drop policy. Amber calls for attention, including a connected tunnel with the switch off. Gray indicates no confirmed connection. The drop policy check cannot detect every possible extra accept rule. When disconnected the switch sets the next connection preference. While connected it reflects the live policy. The interface follows the desktop GTK theme. The window reserves space across its width for Settings even when collapsed. Height follows the visible content automatically. Manual resizing is disabled.
-
-The desktop test on Alpha 12 observed a successful standalone status command taking 27 seconds. Its cause is undetermined. No exception for the status command has been added to the firewall. Beta 6 still needs a live Zorin check of tray rendering, CLI timing, browser authentication on a clean profile and a real vendor update. The CI reinstall test checks package state without downloading the vendor CLI.
-
 
 The application, desktop launcher and icon share the ID io.github.squijello.VpnManager. A pinned shortcut to avm.desktop may need to be replaced. The user login file remains at ~/.config/autostart/avm.desktop so existing startup preferences continue working. The tray uses separate small icons. All artwork is original. During a slow city lookup the window displays the verified connection details and adds the city when confirmed.
 

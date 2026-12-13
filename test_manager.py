@@ -236,24 +236,24 @@ class TestLiveStatus(unittest.TestCase):
     @patch.object(b,'cli_status',side_effect=b.StatusTimeout('slow CLI'))
     @patch.object(b,'public_ip',return_value='192.0.2.1')
     def test_slow_cli_requires_real_probe(self,probe,cli,key):
+        self.assertEqual(b.inspect(),dict(mode='online',city='',update='',metadata='unconfirmed',ip='192.0.2.1'))
         cache={}
-        info=b.inspect(cache)
-        self.assertEqual(info,dict(mode='online',city='',update='',metadata='timeout',ip='192.0.2.1'))
-        self.assertEqual(b.inspect(cache),info)
-        cli.assert_called_once_with(timeout=3)
+        self.assertEqual(b.inspect(cache)['mode'],'checking')
+        self.assertEqual(cache['key'],key.return_value)
+        cli.assert_not_called()
         probe.assert_called_once()
         self.assertEqual(key.call_count,3)
         key.return_value=('8','3510')
         probe.side_effect=RuntimeError('probe failed')
         with self.assertRaisesRegex(RuntimeError,'probe failed'):
-            b.inspect(cache)
+            b.inspect()
 
     @patch.object(b,'tunnel_key',side_effect=[('7','3501'), None])
     @patch.object(b,'cli_status',side_effect=b.StatusTimeout('slow CLI'))
     @patch.object(b,'public_ip',return_value='192.0.2.1')
     def test_drop_during_probe(self,*_):
         with self.assertRaises(b.TunnelPending):
-            b.inspect({})
+            b.inspect()
 
     @patch.object(b,'tunnel_key',return_value=None)
     @patch.object(b,'cli_status',side_effect=b.StatusTimeout('offline timeout'))
@@ -289,40 +289,38 @@ class TestCityRefresh(unittest.TestCase):
         self.future=Future()
         self.pool=Mock()
         self.pool.submit.return_value=self.future
-        self.info=dict(mode='online',city='',metadata='timeout',guard=True,ip='192.0.2.1')
-        self.cache=dict(key=('7','3501'),info=self.info.copy())
+        self.info=dict(mode='online',city='',guard=True,ip='192.0.2.1')
+        self.cache=dict(key=('7','3501'))
+        self.enterContext(patch.object(b,'cached_city',return_value=''))
         b.refresh_city(self.info,self.cache,self.pool)
         self.assertEqual(self.info['metadata'],'pending')
 
     def finish(self):
-        info=self.cache['info'].copy()
+        info=dict(mode='online',city='',guard=True,ip='192.0.2.1')
         b.refresh_city(info,self.cache,self.pool)
-        self.pool.submit.assert_called_once_with(b.cli_status,timeout=45)
+        self.pool.submit.assert_called_once_with(b.lookup_city,('7','3501'))
         return info
 
     @patch.object(b,'tunnel_key',return_value=('7','3501'))
     def test_delayed_city(self,_):
         self.assertEqual(self.finish()['metadata'],'pending')
-        self.future.set_result(dict(mode='online',city='TORONTO',update=''))
+        self.future.set_result('TORONTO')
         info=self.finish()
         self.assertEqual(info['city'],'TORONTO')
         self.assertNotIn('metadata',info)
         self.assertEqual(info['ip'],'192.0.2.1')
-        self.assertNotIn('guard',self.cache['info'])
-        self.assertEqual(info,dict(self.cache['info'],guard=True))
 
     @patch.object(b,'tunnel_key',return_value=('8','3600'))
     def test_stale_city(self,_):
-        self.future.set_result(dict(mode='online',city='TORONTO',update=''))
+        self.future.set_result('TORONTO')
         with self.assertRaises(b.TunnelPending):
             self.finish()
-        self.assertEqual(self.cache['info']['city'],'')
 
-    @patch.object(b,'tunnel_key',return_value=('7','3501'))
-    def test_timeout_retries(self,_):
+    def test_timeout_retries(self):
         self.future.set_exception(b.StatusTimeout())
         self.assertEqual(self.finish()['metadata'],'unconfirmed')
-        self.assertLessEqual(self.cache['until'],b.time.monotonic()+60)
+        self.assertLessEqual(self.cache['retry'],b.time.monotonic()+60)
+        self.assertEqual(self.finish()['metadata'],'unconfirmed')
 
 class BetaChecks(unittest.TestCase):
     @patch.object(b,'run')
@@ -352,19 +350,12 @@ class BetaChecks(unittest.TestCase):
             b.inspect()
 
     @patch.object(b.Path,'is_file',return_value=True)
-    @patch.object(b,'tunnel_key',return_value=('1','2'))
     @patch.object(b,'run')
-    @patch.object(b,'public_ip',return_value='192.0.2.1')
-    def test_complete_line_before_timeout(self,probe,run,*_):
-        line=b'Connected to TORONTO in TUN mode, running on tun0'
-        run.side_effect=b.sp.TimeoutExpired('status',3,output=line+b'\n')
-        self.assertEqual(b.inspect()['city'],'TORONTO')
-        probe.assert_called_once()
-        run.side_effect=b.sp.TimeoutExpired('status',3,output=line)
-        self.assertEqual(b.inspect()['city'],'')
-        probe.side_effect=RuntimeError('probe failed')
-        with self.assertRaises(RuntimeError):
-            b.inspect()
+    def test_timeout_never_confirms_partial_message(self,run,_):
+        for ending in (b'',b'\n'):
+            run.side_effect=b.sp.TimeoutExpired('status',45,output=b'Connected to TORONTO in TUN mode, running on tun0'+ending)
+            with self.assertRaises(b.StatusTimeout):
+                b.cli_status(timeout=45)
 
     @patch.object(b,'run')
     @patch.object(b,'inspect',return_value={'mode':'offline'})

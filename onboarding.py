@@ -1,4 +1,5 @@
 """Desktop-only setup. Read preferences and hints, never credentials."""
+import locations
 import json
 from pathlib import Path
 import re
@@ -8,7 +9,7 @@ LEGACY='adguard-vpn-login.service'
 
 
 def valid_city(city):
-    return isinstance(city,str) and bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9 .,'()-]{0,62}",city))
+    return locations.valid(city)
 
 
 def preferences(path, auto):
