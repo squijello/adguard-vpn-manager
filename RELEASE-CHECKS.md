@@ -28,9 +28,9 @@ Record the build, OS, CLI version and result for each test. Mark anything untest
 - Confirm project name and icon permissions before using vendor assets. Keep the unofficial disclosure.
 - Review the exact release candidate, package checksum and installation instructions. Publish only with owner approval.
 
-## Beta 8
+## Beta 9
 
 - Upgrade while connected after quitting the previous tray. Check timing immediately and after 45 seconds. Compare the reported city with a fresh CLI response. Quit and reopen the tray. Check the name never carries over to a different tunnel.
-- On trusted Wi-Fi while intentionally disconnected, refresh locations. Compare the list against native output. Search by ISO, country and multiword city. Save a choice and reopen. Test a failed refresh with a saved list.
+- On trusted Wi-Fi check silent refresh at disconnected launch, after sign-in and after Disconnect. Confirm no extra authorization prompts, no refresh on auto-connect, and Retry only on failure without a saved list. Verify ascending numeric latency with unknown estimates last. Compare the list against native output. Search by ISO, country and multiword city. Save a choice and reopen. Test a failed refresh with a saved list.
 - Test Fastest available and a fixed city separately. Confirm the service accepts both. Confirm the city reflects the actual connection and the update offer appears only while disconnected.
 - While a city lookup is pending, disconnect and reconnect. Test a failed address probe and verify that online status is withheld. Check live controls, tunnel interruption, Wi-Fi roaming and resume again.

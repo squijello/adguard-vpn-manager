@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
+import select
 import stat
 import fcntl
 import json
@@ -561,6 +562,10 @@ def watch(lock):
 
 def monitor(lock,pool):
     cache={}
+    catalog=None
+    requested=False
+    fd=sys.stdin.fileno()
+    requests=[fd] if stat.S_ISFIFO(os.fstat(fd).st_mode) else []
     while True:
         started=time.monotonic_ns()
         try:
@@ -580,12 +585,31 @@ def monitor(lock,pool):
                 active=None
             info=dict(mode='error',error=str(exc),guard=active)
         try:
+            if requested:
+                requested=False
+                if info['mode']=='offline' and info.get('guard') is False:
+                    catalog=pool.submit(location_list)
+                else:
+                    print(json.dumps(dict(catalog=[])),flush=True)
+            if catalog is not None and catalog.done():
+                try:
+                    rows=catalog.result()
+                except Exception:
+                    rows=[]
+                print(json.dumps(dict(catalog=rows)),flush=True)
+                catalog=None
             print(json.dumps(dict(info,started=started)),flush=True)
         except BrokenPipeError:
             with open(os.devnull,'w') as sink:
                 os.dup2(sink.fileno(),sys.stdout.fileno())
             return
-        time.sleep(0.5 if 'probe' in cache else 8)
+        # Reuse the authorized monitor for a single fixed, read-only request.
+        # The query rechecks the live firewall and interface after a disconnect.
+        delay=0.5 if 'probe' in cache or catalog is not None else 8
+        if select.select(requests,[],[],delay)[0]:
+            if os.read(fd,1)!=b'L':
+                return
+            requested=catalog is None
 
 
 def perform(action, city, switch, lan='on', ts='auto'):

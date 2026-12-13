@@ -33,4 +33,12 @@ def parse(text):
                                       country.title() if country.isupper() else country,code,ping]
     if not rows:
         raise ValueError('No readable locations. Check sign-in and refresh when disconnected.')
-    return sorted(rows.values(), key=lambda r:(r[1].casefold(),r[0].casefold()))
+    return ordered(rows.values())
+
+
+def ordered(rows):
+    """Sort fresh and previously cached estimates identically."""
+    def key(row):
+        match=re.fullmatch(r'(\d{1,6}(?:\.\d+)?) ms',row[3])
+        return (float(match[1]) if match else float('inf'),row[0].casefold(),row[2])
+    return sorted(rows,key=key)

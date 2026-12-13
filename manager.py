@@ -89,13 +89,16 @@ class Window(Gtk.ApplicationWindow):
         self.catalog=[]
         self.loading=False
         self.pickers=[]
+        self.watch_input=None
+        self.startup_refresh=not self.auto and not smoke
+        self.catalog_failed=False
         if not smoke:
             try:
                 rows=json.loads(self.catalog_file.read_text())
                 if isinstance(rows,list) and all(isinstance(r,list) and len(r)==4 and
                         all(isinstance(field,str) and len(field)<=80 for field in r)
                         and locations.valid(r[0]) for r in rows):
-                    self.catalog=rows
+                    self.catalog=locations.ordered(rows)
             except (OSError,ValueError):
                 pass
         self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='Location for next connection')
@@ -125,7 +128,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 8')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 9')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -180,7 +183,9 @@ class Window(Gtk.ApplicationWindow):
         box.add(view)
         note=Gtk.Label(wrap=True,max_width_chars=35,xalign=0)
         box.add(note)
-        refresh=Gtk.Button(label='Refresh locations')
+        refresh=Gtk.Button(label='Retry')
+        note.set_no_show_all(True)
+        refresh.set_no_show_all(True)
         box.add(refresh)
         def choose(_,item):
             entry.set_text(item.destination)
@@ -189,21 +194,24 @@ class Window(Gtk.ApplicationWindow):
             for item in items.get_children():
                 items.remove(item)
             query=locations.search_key(search.get_text().strip())
-            rows=[[locations.FASTEST,'','','']]
+            rows=[[locations.FASTEST,'','','']]+self.catalog
             current=entry.get_text().strip()
             if (locations.valid(current) and current!=locations.FASTEST and
                     not any(current.casefold()==r[0].casefold() for r in self.catalog)):
                 rows.append([current,'Selected','',''])
-            for city,country,code,ping in rows+self.catalog:
+            for city,country,code,ping in rows:
                 if query not in locations.search_key(' '.join((city,country,code))):
                     continue
                 item=Gtk.ListBoxRow()
                 item.destination=city
-                label=Gtk.Label(label=' · '.join(filter(None,(city,country,ping))),xalign=0,
-                                wrap=True,max_width_chars=32)
-                label.set_margin_top(6)
-                label.set_margin_bottom(6)
-                item.add(label)
+                line=Gtk.Box(spacing=8)
+                line.set_margin_top(6)
+                line.set_margin_bottom(6)
+                line.pack_start(Gtk.Label(label=' · '.join(filter(None,(city,country))),
+                                          xalign=0,wrap=True,max_width_chars=24),True,True,0)
+                if ping:
+                    line.pack_end(Gtk.Label(label=ping,xalign=1),False,False,0)
+                item.add(line)
                 items.add(item)
             if not items.get_children():
                 empty=Gtk.ListBoxRow(activatable=False)
@@ -215,16 +223,7 @@ class Window(Gtk.ApplicationWindow):
             search.set_text('')
             render()
             search.grab_focus()
-            blocked=self.info.get('mode') in ('online','checking','external') or self.info.get('guard')
-            refresh.set_sensitive(not self.loading and not blocked)
-            if self.loading:
-                note.set_text('Loading locations…')
-            elif blocked:
-                note.set_text('Saved list · Refresh while disconnected.' if self.catalog else
-                              'Refresh while disconnected, or type a city in the field.')
-            else:
-                note.set_text('Saved locations and last measured latency.' if self.catalog else
-                              'Refresh after sign-in to load available locations.')
+            self.retry_visibility()
         items.connect('row-activated',choose)
         search.connect('search-changed',render)
         pop.connect('show',opened)
@@ -234,39 +233,41 @@ class Window(Gtk.ApplicationWindow):
         box.show_all()
         return row
 
+    def can_refresh(self):
+        return (not self.busy and not self.loading and self.watch_input is not None
+                and self.info.get('mode')=='offline' and self.info.get('guard') is False)
+
+    def retry_visibility(self):
+        visible=self.catalog_failed and not self.catalog and self.can_refresh()
+        for _,note,button in self.pickers:
+            note.set_text('Could not load locations.')
+            note.set_visible(visible)
+            button.set_visible(visible)
+
     def refresh_catalog(self,*_):
-        if self.loading:
+        if not self.can_refresh():
             return
         self.loading=True
-        for _,note,button in self.pickers:
-            button.set_sensitive(False)
-            note.set_text('Loading locations…')
-        worker(self.fetch_catalog)
-
-    def fetch_catalog(self):
+        self.retry_visibility()
         try:
-            result=sp.run(helper('locations'),capture_output=True,text=True,timeout=120)
-            if result.returncode:
-                raise RuntimeError(result.stderr.strip()[-200:] or 'Authorization cancelled.')
-            rows=json.loads(result.stdout)
-        except (RuntimeError,OSError,sp.SubprocessError,ValueError) as exc:
-            GLib.idle_add(self.catalog_done,[],str(exc))
-        else:
-            GLib.idle_add(self.catalog_done,rows,'')
+            self.watch_input.write('L')
+            self.watch_input.flush()
+        except (OSError,ValueError):
+            self.catalog_done([])
 
-    def catalog_done(self,rows,error):
+    def catalog_done(self,rows):
         self.loading=False
+        self.catalog_failed=not rows
         if rows:
-            self.catalog=rows
+            self.catalog=locations.ordered(rows)
             try:
                 self.catalog_file.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-                self.catalog_file.write_text(json.dumps(rows))
+                self.catalog_file.write_text(json.dumps(self.catalog))
             except OSError:
-                error='Locations loaded, but could not save the list.'
-        for render,note,button in self.pickers:
-            render()
-            button.set_sensitive(True)
-            note.set_text(error or f'{len(rows)} locations · Last measured latency')
+                print('Could not save VPN locations.',file=sys.stderr)
+            for render,_,_ in self.pickers:
+                render()
+        self.retry_visibility()
 
     def setup_page(self):
         page=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
@@ -412,7 +413,34 @@ class Window(Gtk.ApplicationWindow):
                     disable.assert_not_called()
                     self.setup_result("Authorization cancelled.")
                     assert "Startup was not changed" in self.notice.get_text()
-                self.catalog=[['New York','United States','US','46 ms'],['Toronto','Canada','CA','18 ms']]
+                from io import StringIO
+                import tempfile
+                self.watch_input=StringIO()
+                self.startup_refresh=True
+                offline=dict(mode='offline',guard=False)
+                self.show_state(offline)
+                self.show_state(offline)
+                assert self.watch_input.getvalue()=='L'
+                self.catalog_done([])
+                assert self.pickers[0][2].get_visible()
+                self.refresh_catalog()
+                with tempfile.TemporaryDirectory() as folder:
+                    self.catalog_file=Path(folder)/'locations.json'
+                    self.catalog_done([['New York','United States','US','46 ms'],['Toronto','Canada','CA','18 ms']])
+                    assert json.loads(self.catalog_file.read_text())[0][0]=='Toronto'
+                self.show_state(dict(mode='online',guard=True,city='Toronto'))
+                self.refresh_catalog()
+                assert self.watch_input.getvalue()=='LL'
+                self.done('off',offline,None)
+                assert self.watch_input.getvalue()=='LLL'
+                self.catalog_done([])
+                assert not self.pickers[0][2].get_visible()
+                self.watch_input=None
+                for entry in (self.destination,self.city):
+                    _,listing,draw=entry.location_menu
+                    draw()
+                    assert [r.destination for r in listing.get_children()][:3]==[locations.FASTEST,'Toronto','New York']
+                print('Automatic location refresh, retry, cache and latency ordering verified')
                 search,items,render=self.destination.location_menu
                 for term,target in [('can','Toronto'),('US','New York'),('fast','Fastest available')]:
                     search.set_text(term)
@@ -645,9 +673,15 @@ class Window(Gtk.ApplicationWindow):
             self.save()
 
     def watch(self):
-        with sp.Popen(helper('watch'),stdout=sp.PIPE,text=True) as proc:
+        with sp.Popen(helper('watch'),stdin=sp.PIPE,stdout=sp.PIPE,text=True) as proc:
+            self.watch_input=proc.stdin
             for line in proc.stdout:
-                GLib.idle_add(self.show_state,json.loads(line))
+                event=json.loads(line)
+                if 'catalog' in event:
+                    GLib.idle_add(self.catalog_done,event['catalog'])
+                else:
+                    GLib.idle_add(self.show_state,event)
+            self.watch_input=None
         GLib.idle_add(self.show_state,dict(mode='error',error='Monitoring stopped. Reopen the app to retry.'))
 
     def show_state(self,info):
@@ -708,6 +742,10 @@ class Window(Gtk.ApplicationWindow):
         prefix='Update CLI to '
         self.update.set_label(prefix+info.get('update',''))
         self.update.set_sensitive(mode=='offline' and not guard)
+        self.retry_visibility()
+        if self.startup_refresh and mode in ('online','offline','external','checking','login','install'):
+            self.startup_refresh=False
+            self.refresh_catalog()
         if self.auto and mode!='checking':
             self.auto=False
             if action=='on':
@@ -789,6 +827,8 @@ class Window(Gtk.ApplicationWindow):
             dialog.destroy()
         else:
             self.show_state(info)
+            if action in ('off','login'):
+                self.refresh_catalog()
 
 
 
