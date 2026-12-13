@@ -141,6 +141,7 @@ class Window(Gtk.ApplicationWindow):
         about=Gtk.Label(label='Unofficial client  ·  Beta 11')
         about.get_style_context().add_class('dim-label')
         box.add(about)
+        self.restore_controls=[]
         self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
                               self.lan,self.tail,tools)
         self.update=Gtk.Button()
@@ -887,6 +888,7 @@ class Window(Gtk.ApplicationWindow):
             self.indicator.set_visible_child_name('shield')
             for widget in self.restore_controls:
                 widget.set_sensitive(True)
+            self.restore_controls.clear()
             if error:
                 with self.city.handler_block(self.city_signal):
                     self.city.set_text(self.saved_city)
