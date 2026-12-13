@@ -60,15 +60,22 @@ class Window(Gtk.ApplicationWindow):
         prefs={'city':'Toronto','guard':True} if smoke else onboarding.preferences(PREFS,AUTO)
         self.icon=Gtk.Image.new_from_icon_name(APP_ID,Gtk.IconSize.DIALOG)
         self.icon.set_pixel_size(60)
+        self.indicator=Gtk.Stack()
+        self.indicator.add_named(self.icon,'shield')
+        self.spinner=Gtk.Spinner(width_request=38,height_request=38,
+                                 halign=Gtk.Align.CENTER,valign=Gtk.Align.CENTER)
+        self.indicator.add_named(self.spinner,'progress')
         self.title_label=Gtk.Label()
         self.detail=Gtk.Label(label='Checking VPN…',wrap=True,max_width_chars=36)
         self.detail.set_justify(Gtk.Justification.CENTER)
+        # Reserve the IP line across transitions, allowing longer errors to wrap.
+        self.detail.set_size_request(-1,self.detail.create_pango_layout('Ag\nAg').get_pixel_size()[1])
         self.primary=Gtk.Button(label='Check status',height_request=44)
         self.primary.set_sensitive(False)
         self.primary.get_style_context().add_class('suggested-action')
         self.primary.connect('clicked',self.primary_clicked)
         self.action='status'
-        for widget in [self.icon,self.title_label,self.detail,self.primary,Gtk.Separator()]:
+        for widget in [self.indicator,self.title_label,self.detail,self.primary,Gtk.Separator()]:
             self.panel.pack_start(widget,False,False,0)
         self.prefer_guard=prefs.get('guard',True)
         self.kill=Gtk.Switch(active=self.prefer_guard)
@@ -131,9 +138,11 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 10')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 11')
         about.get_style_context().add_class('dim-label')
         box.add(about)
+        self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
+                              self.lan,self.tail,tools)
         self.update=Gtk.Button()
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
@@ -520,7 +529,9 @@ class Window(Gtk.ApplicationWindow):
             assert self.detail.get_text()=='Kill switch active\n192.0.2.1' and self.action=='off'
             assert self.tray.get_icon()==APP_ID+'-tray-online'
             self.show_state(dict(mode='online',city='',guard=True,metadata='unconfirmed'))
-            assert 'Location unconfirmed' in self.detail.get_text()
+            assert self.detail.get_text()=='Kill switch active'
+            self.show_state(dict(mode='online',city='',guard=False,metadata='unconfirmed',ip='192.0.2.1'))
+            assert self.detail.get_text()=='Kill switch off\n192.0.2.1'
             self.smoke_actions=[]
             self.execute=self.smoke_actions.append
             self.show_state(dict(mode='online',city='Toronto',guard=True,lan='off',tailscale='off'))
@@ -552,18 +563,38 @@ class Window(Gtk.ApplicationWindow):
                 self.settings.set_expanded(True)
             elif step==1:
                 assert self.settings.get_expanded() and height>self.compact_height
-                self.settings.set_expanded(False)
+                self.expanded_height=height
+                from unittest.mock import patch
+                self.city.set_text('Montreal')
+                with patch(__name__+'.worker'):
+                    Window.execute(self,'switch')
+                assert self.spinner.props.active
+                assert self.title_label.is_sensitive() and self.detail.is_sensitive()
+                assert not self.primary.is_sensitive() and not self.city.is_sensitive()
+                assert self.detail.get_text()=='Toronto → Montreal\nKill switch active'
             elif step==2:
+                assert height==self.expanded_height,(height,self.expanded_height)
+                from unittest.mock import patch
+                with patch.object(self,'save'):
+                    self.done('switch',dict(mode='online',city='',metadata='unconfirmed',guard=True,ip='192.0.2.2'),None)
+                assert self.detail.get_text()=='Kill switch active\n192.0.2.2'
+                assert not self.spinner.props.active and self.city.is_sensitive()
+                assert self.primary.get_label()=='Disconnect' and self.primary.is_sensitive()
+            elif step==3:
+                assert height==self.expanded_height
+                print('Stable switch layout, readable progress and quiet city confirmation verified')
+                self.settings.set_expanded(False)
+            elif step==4:
                 assert height==self.compact_height, (height,self.compact_height)
                 self.show_state(dict(mode='error',guard=True,error='Checking the network. '*10))
-            elif step==3:
+            elif step==5:
                 assert height>self.compact_height
                 self.hide()
                 self.show_state(dict(mode='online',city='',guard=True,metadata='pending',ip='192.0.2.1'))
-            elif step==4:
+            elif step==6:
                 assert not self.get_visible()
                 app.activate()
-            elif step==5:
+            elif step==7:
                 self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
             else:
                 assert not self.settings.get_expanded()
@@ -754,8 +785,7 @@ class Window(Gtk.ApplicationWindow):
         if mode=='checking':
             detail='Verifying internet access through the VPN…'
         elif online:
-            pending=info.get('metadata') in ('timeout','pending')
-            city=info['city'].title() or ('' if pending else 'Location unconfirmed')
+            city=info.get('city','').title()
             protection='Kill switch active' if guard else 'Kill switch off'
             detail=' · '.join(filter(None,(city,protection)))
             if info.get('ip'):
@@ -804,15 +834,26 @@ class Window(Gtk.ApplicationWindow):
             return
         self.last_command=time.monotonic_ns()
         self.busy=True
-        self.panel.set_sensitive(False)
+        if action!='switch':
+            self.panel.set_sensitive(False)
         labels={'on':'Connecting…','autoconnect':'Connecting…','off':'Disconnecting…',
                 'login':'Finish signing in through your browser…','update':'Updating AdGuard VPN CLI…',
                 'install':'Installing AdGuard VPN CLI…','guard':'Applying kill switch…'}
         if action=='switch':
+            self.restore_controls=[w for w in self.switch_controls if w.get_sensitive()]
+            for widget in self.restore_controls:
+                widget.set_sensitive(False)
+            self.indicator.set_visible_child_name('progress')
+            self.spinner.start()
             self.title_label.set_markup('<span size="x-large" weight="bold">Switching location…</span>')
-            self.icon.set_from_icon_name(APP_ID+'-alert',Gtk.IconSize.DIALOG)
-            self.tray.set_icon_full(APP_ID+'-tray-alert','Switching location…')
-            labels['switch']=self.city.get_text()
+            self.tray.set_icon_full(APP_ID,'Switching location…')
+            self.primary.set_label('Please wait…')
+            destination=self.city.get_text()
+            origin=self.info.get('city','').title()
+            route=f'{origin} → {destination}' if origin else destination
+            if self.detail.create_pango_layout(route).get_pixel_size()[0]>300:
+                route=destination
+            labels['switch']=route+('\nKill switch active' if self.info.get('guard') else '')
         labels['network']='Applying kill switch exceptions…'
         self.detail.set_text(labels.get(action,'Waiting for authorization or AdGuard…'))
         network=self.network_choice() if action in ('on','autoconnect','guard','network','switch') else ()
@@ -842,6 +883,10 @@ class Window(Gtk.ApplicationWindow):
         self.busy=False
         self.panel.set_sensitive(True)
         if action=='switch':
+            self.spinner.stop()
+            self.indicator.set_visible_child_name('shield')
+            for widget in self.restore_controls:
+                widget.set_sensitive(True)
             if error:
                 with self.city.handler_block(self.city_signal):
                     self.city.set_text(self.saved_city)

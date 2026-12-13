@@ -28,7 +28,7 @@ Record the build, OS, CLI version and result for each test. Mark anything untest
 - Confirm project name and icon permissions before using vendor assets. Keep the unofficial disclosure.
 - Review the exact release candidate, package checksum and installation instructions. Publish only with owner approval.
 
-## Beta 10
+## Beta 11
 
 - Upgrade while connected after quitting the previous tray. Check timing immediately and after 45 seconds. Compare the reported city with a fresh CLI response. Quit and reopen the tray. Check the name never carries over to a different tunnel.
 - On trusted Wi-Fi check silent refresh at disconnected launch, after sign-in and after Disconnect. Confirm no extra authorization prompts, no refresh on auto-connect, and Retry only on failure without a saved list. Verify ascending numeric latency with unknown estimates last. Compare the list against native output. Search by ISO, country and multiword city. Save a choice and reopen. Test a failed refresh with a saved list.
@@ -37,3 +37,4 @@ Record the build, OS, CLI version and result for each test. Mark anything untest
 
 - Switch Toronto to Montreal over Wi-Fi. Check city confirmation, tunnel IP and firewall continuity. Repeat with Fastest available. Check that typing waits for Enter, selecting the current city does nothing and an offline selection stays disconnected.
 - Test restart failure and verify direct internet stays blocked. With the kill switch initially disabled, verify temporary protection during switching and removal only after success.
+- Confirm the progress spinner and status remain readable while switching in light and dark themes. Verify no previous IP or unconfirmed city is shown during the change. Check the expanded window height stays steady for Toronto to Montreal.
