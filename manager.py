@@ -58,7 +58,7 @@ class Window(Gtk.ApplicationWindow):
         self.auto='--login' in sys.argv
         smoke='--smoke' in sys.argv
         prefs={'city':'Toronto','guard':True} if smoke else onboarding.preferences(PREFS,AUTO)
-        self.icon=Gtk.Image.new_from_icon_name(APP_ID,Gtk.IconSize.DIALOG)
+        self.icon=Gtk.Image.new_from_icon_name(APP_ID+'-offline',Gtk.IconSize.DIALOG)
         self.icon.set_pixel_size(60)
         self.indicator=Gtk.Stack()
         self.indicator.add_named(self.icon,'shield')
@@ -148,7 +148,7 @@ class Window(Gtk.ApplicationWindow):
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
         self.update.set_no_show_all(True)
-        self.tray=Tray.Indicator.new(APP_ID,APP_ID,Tray.IndicatorCategory.SYSTEM_SERVICES)
+        self.tray=Tray.Indicator.new(APP_ID,APP_ID+'-offline',Tray.IndicatorCategory.SYSTEM_SERVICES)
         menu=Gtk.Menu()
         for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit interface',app.quit)]:
             item=Gtk.MenuItem(label=label)
@@ -416,7 +416,7 @@ class Window(Gtk.ApplicationWindow):
             desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
             assert desktop and desktop.get_name()=='AdGuard VPN Manager'
             assert desktop.get_string('Icon')==self.get_icon_name()==APP_ID
-            for suffix in ('','-online','-offline','-alert','-tray-online','-tray-offline','-tray-alert'):
+            for suffix in ('','-offline','-alert','-switching'):
                 assert theme.load_icon(APP_ID+suffix,22,0)
             print('Launcher, icon names, tray assets and non-selectable status verified')
             if not self.auto:
@@ -512,7 +512,7 @@ class Window(Gtk.ApplicationWindow):
             else:
                 assert self.get_visible()
             self.show_state(dict(mode='checking',guard=True))
-            assert self.action=='off' and self.tray.get_icon()==APP_ID+'-tray-alert'
+            assert self.action=='off' and self.tray.get_icon()==APP_ID+'-alert'
             for mode in ('online','offline','login','install','error','external'):
                 self.show_state(dict(mode=mode,guard=False,city='Toronto'))
                 assert ('Toronto' in self.detail.get_text()) == (mode=='online')
@@ -522,13 +522,14 @@ class Window(Gtk.ApplicationWindow):
             assert not self.primary.get_sensitive() and not self.kill.get_sensitive()
             self.last_command=0
             self.show_state(dict(mode='offline',guard=False,update='1.8.3'))
+            assert self.tray.get_icon()==self.icon.get_icon_name()[0]==APP_ID+'-offline'
             assert self.update.get_visible() and self.update.get_sensitive()
             self.show_state(dict(mode='online',guard=False,city='Toronto',update='1.8.3'))
             assert not self.update.get_sensitive() and not self.kill.get_active()
             assert self.icon.get_icon_name()[0]==APP_ID+'-alert'
             self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
             assert self.detail.get_text()=='Kill switch active\n192.0.2.1' and self.action=='off'
-            assert self.tray.get_icon()==APP_ID+'-tray-online'
+            assert self.tray.get_icon()==APP_ID
             self.show_state(dict(mode='online',city='',guard=True,metadata='unconfirmed'))
             assert self.detail.get_text()=='Kill switch active'
             self.show_state(dict(mode='online',city='',guard=False,metadata='unconfirmed',ip='192.0.2.1'))
@@ -543,7 +544,7 @@ class Window(Gtk.ApplicationWindow):
             self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
             assert self.network_choice()==('on','auto')
             print('Network defaults, live settings and refresh signals verified')
-            assert self.icon.get_icon_name()[0]==APP_ID+'-online' and self.kill.get_active()
+            assert self.icon.get_icon_name()[0]==APP_ID and self.kill.get_active()
             GLib.timeout_add(300,self.check_layout,app,0)
         except Exception:
             app.quit()
@@ -569,6 +570,7 @@ class Window(Gtk.ApplicationWindow):
                 self.city.set_text('Montreal')
                 with patch(__name__+'.worker'):
                     Window.execute(self,'switch')
+                assert self.tray.get_icon()==APP_ID+'-switching'
                 assert self.spinner.props.active
                 assert self.title_label.is_sensitive() and self.detail.is_sensitive()
                 assert not self.primary.is_sensitive() and not self.city.is_sensitive()
@@ -807,13 +809,13 @@ class Window(Gtk.ApplicationWindow):
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
         self.detail.set_text(detail)
         if online and guard:
-            state='online'
+            status_icon=APP_ID
         elif online or guard or mode in ('error','external'):
-            state='alert'
+            status_icon=APP_ID+'-alert'
         else:
-            state='offline'
-        self.icon.set_from_icon_name(APP_ID+'-'+state,Gtk.IconSize.DIALOG)
-        self.tray.set_icon_full(APP_ID+'-tray-'+state,title+' · '+detail.split('\n')[0])
+            status_icon=APP_ID+'-offline'
+        self.icon.set_from_icon_name(status_icon,Gtk.IconSize.DIALOG)
+        self.tray.set_icon_full(status_icon,title+' · '+detail.split('\n')[0])
         self.logout.set_sensitive(mode=='offline' and not guard)
         self.update.set_visible(bool(info.get('update')) and mode=='offline')
         prefix='Update CLI to '
@@ -847,7 +849,7 @@ class Window(Gtk.ApplicationWindow):
             self.indicator.set_visible_child_name('progress')
             self.spinner.start()
             self.title_label.set_markup('<span size="x-large" weight="bold">Switching location…</span>')
-            self.tray.set_icon_full(APP_ID,'Switching location…')
+            self.tray.set_icon_full(APP_ID+'-switching','Switching location…')
             self.primary.set_label('Please wait…')
             destination=self.city.get_text()
             origin=self.info.get('city','').title()
