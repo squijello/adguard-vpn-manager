@@ -449,6 +449,10 @@ class Window(Gtk.ApplicationWindow):
         self.destination.set_max_length(63)
         self.destination.set_text(onboarding.legacy_city(Path('/usr/local/bin/vpn-on')) or locations.FASTEST)
         page.add(self.picker(self.destination))
+        explain('Local network access is on by default. Local DNS requests may travel outside the VPN. Turning access off can interrupt local DNS.')
+        self.setup_lan=Gtk.CheckButton(label='Allow local network access')
+        self.setup_lan.set_active(self.network[0]=='on')
+        page.add(self.setup_lan)
         self.retire=Gtk.CheckButton(label='Disable previous VPN login service')
         self.retire.set_no_show_all(True)
         page.add(self.retire)
@@ -547,6 +551,8 @@ class Window(Gtk.ApplicationWindow):
             with self.city.handler_block(self.city_signal):
                 self.city.set_text(city)
             self.saved_city=city
+            self.network=('on' if self.setup_lan.get_active() else 'off',self.network[1])
+            self.display_network(self.network)
             self.save()
         except (OSError,sp.SubprocessError,RuntimeError) as exc:
             self.notice.set_text(str(exc))
@@ -672,8 +678,29 @@ class Window(Gtk.ApplicationWindow):
                 self.destination.set_text('')
                 self.finish_setup()
                 assert self.stack.get_visible_child_name()=='setup'
-                self.stack.set_visible_child_name('main')
-                print('First-run setup and empty city validation passed')
+                assert self.setup_lan.get_active()
+                self.destination.set_text('Toronto')
+                with tempfile.TemporaryDirectory() as folder, \
+                     patch(__name__+'.PREFS',Path(folder)/'avm.json'), \
+                     patch.object(self,'check_setup_cli',return_value='ready'), \
+                     patch.object(self,'detect_startup',return_value=False), \
+                     patch(__name__+'.worker') as launch:
+                    self.setup_lan.set_active(False)
+                    assert not PREFS.exists()
+                    self.finish_setup()
+                    assert self.stack.get_visible_child_name()=='main'
+                    launch.assert_called_once_with(self.watch)
+                    assert self.network_choice()==('off','auto')
+                    saved=onboarding.preferences(PREFS,AUTO)
+                    assert saved['lan']=='off' and saved['tailscale']=='auto'
+                    self.execute('on')
+                    assert launch.call_args.args[-2:]==('off','auto')
+                    self.busy=False
+                    self.panel.set_sensitive(True)
+                    self.last_command=0
+                    self.network=('on','auto')
+                    self.display_network(self.network)
+                print('First-run setup, LAN opt-out and empty city validation passed')
             if self.auto:
                 assert not self.get_visible()
                 actions=[]
