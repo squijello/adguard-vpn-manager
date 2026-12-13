@@ -11,7 +11,7 @@ Run from the source directory.
     python3 -m unittest -v
     bash build.sh
     (cd dist && sha256sum -c SHA256SUMS)
-    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta9_all.deb
+    sudo apt install ./dist/adguard-vpn-manager_0.1.0~beta10_all.deb
 
 ## First launch
 
@@ -22,7 +22,7 @@ Run from the source directory.
 
 ### Moving from a previous installation
 
-If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. Beta 9 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
+If setup offers **Verify and secure CLI**, leave the old VPN running. The desktop fetches AdGuard’s signing key and checks the signature. Approve the protected copy only if you want to replace the shared CLI installation. Beta 10 supports automatic repair for one reviewed Linux 1.7.12 build. Other user-writable builds require review. A failed check or cancelled authorization leaves the old login service enabled. After success, review the old login checkbox and click Continue separately. See SECURITY.md for the backup and shell completion behavior.
 
 - Manager upgrades keep saved city and guard preferences, autostart, enrollment and the manager profile. If an older manager has an autostart entry but no preferences file, its original Toronto default is retained.
 - First-run setup recognizes the per-user `adguard-vpn-login.service` file. Check the box and continue to disable that login job. Quit from the tray to leave it enabled. The manager never runs or deletes your old scripts. It leaves sudo rules and old account data alone. Review those separately after migration.
@@ -82,13 +82,13 @@ CLI update offers come from disconnected CLI status and are shown only while dis
 
 ## Choosing a location
 
-Use the arrow beside the location in setup or Settings. Select Fastest available to let AdGuard choose on each connection, or type a city. Selecting a different city applies on the next connection. A saved list can be searched by city, country or ISO code. Ping estimates reflect the last refresh.
+Use the arrow beside the location in setup or Settings. Select Fastest available to let AdGuard choose on each connection, or type a city. Under **VPN location**, choosing a different destination while connected switches immediately. Press Enter to apply a typed city. While disconnected, the selection is saved without connecting. The switch keeps the active kill switch in place. If disabled, it temporarily enables protection until the new session and tunnel IP are verified. A failed restart leaves protection on. An explicit Disconnect allows ordinary internet access. A saved list can be searched by city, country or ISO code. Ping estimates reflect the last refresh.
 
 The picker shows Fastest available first, followed by cities in ascending order of estimated latency. Ties sort by city and missing estimates appear last. The selection stays unchanged.
 
 The list refreshes in the background on ordinary startup while signed in and disconnected, after sign-in and after an intentional disconnect. Automatic connection at login skips the startup refresh. The CLI contacts AdGuard using ordinary internet access. Never turn off protection solely to populate the list on an untrusted network. The list is saved under the desktop cache directory in avm/locations.json and remains available during protected sessions. A failed refresh preserves the previous list. If no list is available, open the picker while disconnected to retry. The first setup can proceed before a catalog is available.
 
-## Beta 9 checks
+## Beta 10 checks
 
 Green indicates a managed tunnel with an output drop policy. Amber calls for attention, including a connected tunnel with the switch off. Gray indicates no confirmed connection. The drop policy check cannot detect every possible extra accept rule. When disconnected the switch sets the next connection preference. While connected it reflects the live policy. The interface follows the desktop GTK theme. The window reserves space across its width for Settings even when collapsed. Height follows the visible content automatically. Manual resizing is disabled.
 

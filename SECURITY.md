@@ -28,8 +28,10 @@ The independent root authorization boundary is a hardcoded SHA-256 allowlist cov
 
 The former directory is retained under /opt/.avm-before-*/adguardvpn_cli in a root-private folder. Treat its contents as untrusted. Its signature and optional bash-completion.sh remain there, so integrations sourcing that script from the old path may need reconfiguration. No profiles or login jobs are moved. The exchange does not restart or attest an already-running tunnel.
 
-## Beta 9 status and location data
+## Beta 10 status and location data
 
 The interface sends a single fixed L byte over the authorized monitor pipe to request a background refresh. This requires no additional authentication prompt. The monitor checks for an unguarded, signed-in, disconnected state first. The fixed locations action is available to the same authorized local accounts as status. It accepts no user-supplied CLI arguments. The helper checks for tun0 and both known firewall tables before starting a refresh. It does not change the firewall or disconnect a tunnel. The list is stored in the user's desktop cache and is treated as untrusted input. Validated names are passed as a single argument. Fastest available maps to the CLI's fixed --fastest option.
 
 Root-private /run/avm holds a location record and advisory locks. The record can supply a display name only. Online status, active protection and update availability do not come from this record.
+
+A live location switch requires a managed tunnel, an approved CLI path and no legacy firewall. It runs under the foreground command lock and restarts only the dedicated unit. An existing guard remains untouched. A temporary guard is removed only after a new session and tunnel-bound IPv4 connectivity are verified and the switch was requested with protection off. LAN and Tailscale exceptions still apply. City metadata is confirmed separately.

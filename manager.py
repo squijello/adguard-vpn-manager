@@ -21,7 +21,7 @@ def helper(action, *args):
         return ['/usr/bin/pkexec','/usr/lib/avm/access',action]
     if action in ('watch','status','off','locations'):
         args=()
-    program = 'control' if action in ('watch','status','locations','on','off','guard','autoconnect','network') else 'backend'
+    program = 'control' if action in ('watch','status','locations','on','off','guard','autoconnect','network','switch') else 'backend'
     return ['/usr/bin/pkexec','/usr/lib/avm/'+program,action,*args]
 
 
@@ -101,9 +101,12 @@ class Window(Gtk.ApplicationWindow):
                     self.catalog=locations.ordered(rows)
             except (OSError,ValueError):
                 pass
-        self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='Location for next connection')
-        box.add(Gtk.Label(label='Location for next connection',xalign=0))
+        self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='VPN location')
+        box.add(Gtk.Label(label='VPN location',xalign=0))
         box.add(self.picker(self.city))
+        self.saved_city=self.city.get_text()
+        self.city.connect('activate',self.apply_location)
+        self.city.set_tooltip_text('Choose a location or type a city and press Enter. Switching reconnects the VPN.')
         self.city_signal=self.city.connect('changed',self.city_changed)
         box.add(Gtk.Separator())
         box.add(Gtk.Label(label='Kill switch exceptions',xalign=0))
@@ -128,7 +131,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  Beta 9')
+        about=Gtk.Label(label='Unofficial client  ·  Beta 10')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.update=Gtk.Button()
@@ -190,6 +193,8 @@ class Window(Gtk.ApplicationWindow):
         def choose(_,item):
             entry.set_text(item.destination)
             pop.popdown()
+            if entry is self.city:
+                self.apply_location()
         def render(*_):
             for item in items.get_children():
                 items.remove(item)
@@ -384,6 +389,7 @@ class Window(Gtk.ApplicationWindow):
                 onboarding.disable_startup(CONFIG)
             with self.city.handler_block(self.city_signal):
                 self.city.set_text(city)
+            self.saved_city=city
             self.save()
         except (OSError,sp.SubprocessError,RuntimeError) as exc:
             self.notice.set_text(str(exc))
@@ -450,6 +456,28 @@ class Window(Gtk.ApplicationWindow):
                     items.emit('row-activated',results[0])
                     assert self.destination.get_text()==target
                 print('Location picker search, country codes and fastest selection verified')
+                with patch.object(self,'save'),patch.object(self,'execute') as request:
+                    search,items,render=self.city.location_menu
+                    search.set_text('New York')
+                    render()
+                    items.emit('row-activated',items.get_children()[0])
+                    assert self.saved_city=='New York'
+                    self.show_state(dict(mode='online',guard=True,city='NEW YORK'))
+                    self.city.emit('activate')
+                    self.city.set_text('Tor')
+                    request.assert_not_called()
+                    search.set_text('Toronto')
+                    render()
+                    items.emit('row-activated',items.get_children()[0])
+                    request.assert_called_once_with('switch')
+                    assert self.saved_city=='New York'
+                    self.done('switch',dict(mode='online',guard=True,city='TORONTO'),None)
+                    assert self.saved_city=='Toronto'
+                    self.city.set_text('Montreal')
+                    self.city.emit('activate')
+                    assert request.call_count==2
+                    self.city.set_text('Toronto')
+                print('Offline selection, online switching and typed city confirmation verified')
                 self.destination.set_text('')
                 self.finish_setup()
                 assert self.stack.get_visible_child_name()=='setup'
@@ -582,14 +610,28 @@ class Window(Gtk.ApplicationWindow):
     def city_changed(self,*_):
         valid=onboarding.valid_city(self.city.get_text())
         self.city.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,None if valid else 'dialog-warning-symbolic')
-        if valid:
+        if valid and self.info.get('mode')=='offline':
+            self.saved_city=self.city.get_text()
             self.save()
+
+    def apply_location(self,*_):
+        city=self.city.get_text()
+        if self.busy or not onboarding.valid_city(city):
+            return
+        if self.info.get('mode')!='online':
+            return
+        current=self.info.get('city') or self.saved_city
+        if city==locations.FASTEST and self.saved_city==city:
+            return
+        if city.casefold()==current.casefold():
+            self.saved_city=city
+            self.save()
+            return
+        self.execute('switch')
 
     def save(self,*_):
         PREFS.parent.mkdir(parents=True,exist_ok=True)
-        city=self.city.get_text()
-        if not onboarding.valid_city(city):
-            city=onboarding.preferences(PREFS,AUTO).get('city','')
+        city=self.saved_city
         PREFS.write_text(json.dumps(dict(city=city,guard=self.prefer_guard,lan=self.network[0],tailscale=self.network[1])))
 
     def manage_access(self,*_):
@@ -639,6 +681,9 @@ class Window(Gtk.ApplicationWindow):
                 'Download and run AdGuard’s official installer as administrator. The CLI is shared across this computer.',
                 'Install'):
             return
+        if action=='on':
+            self.saved_city=self.city.get_text()
+            self.save()
         if self.action==action:
             self.execute(action)
 
@@ -691,6 +736,7 @@ class Window(Gtk.ApplicationWindow):
         self.info.pop("started",None)
         mode=info['mode']
         online=mode=='online'
+        self.city.get_parent().set_sensitive(mode in ('online','offline'))
         guard=info.get('guard')
         title,action,label={
             'external':('Managed elsewhere','status','Monitoring automatically'),
@@ -762,9 +808,14 @@ class Window(Gtk.ApplicationWindow):
         labels={'on':'Connecting…','autoconnect':'Connecting…','off':'Disconnecting…',
                 'login':'Finish signing in through your browser…','update':'Updating AdGuard VPN CLI…',
                 'install':'Installing AdGuard VPN CLI…','guard':'Applying kill switch…'}
+        if action=='switch':
+            self.title_label.set_markup('<span size="x-large" weight="bold">Switching location…</span>')
+            self.icon.set_from_icon_name(APP_ID+'-alert',Gtk.IconSize.DIALOG)
+            self.tray.set_icon_full(APP_ID+'-tray-alert','Switching location…')
+            labels['switch']=self.city.get_text()
         labels['network']='Applying kill switch exceptions…'
         self.detail.set_text(labels.get(action,'Waiting for authorization or AdGuard…'))
-        network=self.network_choice() if action in ('on','autoconnect','guard','network') else ()
+        network=self.network_choice() if action in ('on','autoconnect','guard','network','switch') else ()
         worker(self.command,action,self.city.get_text(),'on' if self.kill.get_active() else 'off',*network)
 
     def command(self,action,*args):
@@ -790,6 +841,13 @@ class Window(Gtk.ApplicationWindow):
         self.last_command=time.monotonic_ns()
         self.busy=False
         self.panel.set_sensitive(True)
+        if action=='switch':
+            if error:
+                with self.city.handler_block(self.city_signal):
+                    self.city.set_text(self.saved_city)
+            else:
+                self.saved_city=self.city.get_text()
+                self.save()
         if action=='autoconnect' and (error or info['mode']!='online'
                 or (self.kill.get_active() and not info.get('guard'))):
             self.present()

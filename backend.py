@@ -411,6 +411,37 @@ def connect(city, kill, lan='on', ts='auto'):
     return verify_connection()
 
 
+def switch_location(city,kill,lan,ts):
+    """Under the foreground lock, restart only a live manager-owned tunnel."""
+    location(city)
+    check_cli()
+    old=tunnel_key()
+    if not old:
+        raise RuntimeError('No managed VPN connection. No change was made.')
+    previous=session(old)
+    tables=run('nft','list','tables').splitlines()
+    if 'table inet adguard_killswitch' in tables:
+        raise RuntimeError('Legacy VPN firewall detected. No change was made.')
+    temporary=not has_guard_table(tables)
+    if temporary:
+        guard(True,lan,ts)
+    if not guarded():
+        raise RuntimeError('Cannot verify the kill switch. Switching cancelled.')
+    # Restart invokes the unit stop/start without the ordinary disconnect path,
+    # which would open the firewall. Never remove protection on failure.
+    (ROOT/'city').write_text(city+'\n')
+    run('systemctl','restart',UNIT,timeout=85)
+    info=verify_connection()
+    current=tunnel_key()
+    if not current or session(current)==previous:
+        raise RuntimeError('Could not confirm a new VPN session.')
+    if not guarded():
+        raise RuntimeError('Kill switch verification failed after switching.')
+    if temporary and not kill:
+        guard(False)
+    return info
+
+
 def verify_connection():
     deadline = time.monotonic() + 10
     while True:
@@ -625,6 +656,8 @@ def perform(action, city, switch, lan='on', ts='auto'):
     if action=='off':
         run('systemctl','stop',UNIT,timeout=70)
         guard(False)
+    elif action=='switch':
+        info=switch_location(city,switch=='on',lan,ts)
     elif action in ('on','autoconnect'):
         if action=='autoconnect':
             wait_for_network()

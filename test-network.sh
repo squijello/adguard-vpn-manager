@@ -34,6 +34,33 @@ for address in 192.0.2.2 2001:db8::2; do
     if probe "$address"; then echo "Unexpected direct route to $address"; exit 1; fi
 done
 python3 -c 'import backend; assert backend.guarded()'
+# Simulate a failed unit restart while the physical route is reachable.
+python3 - <<'PY'
+from pathlib import Path
+from unittest.mock import patch
+import subprocess
+import tempfile
+import backend as b
+
+real_run=b.run
+def failed_restart(*args,**kwargs):
+    if args==('systemctl','restart',b.UNIT):
+        assert b.guarded()
+        assert subprocess.run(['ping','-c','1','-W','1','192.0.2.2'],stdout=subprocess.DEVNULL).returncode==1
+        raise RuntimeError('simulated restart failure')
+    return real_run(*args,**kwargs)
+
+with tempfile.TemporaryDirectory() as folder, patch.object(b,'ROOT',Path(folder)), patch.object(b,'check_cli'), patch.object(b,'tunnel_key',return_value=('1','2')), patch.object(b,'session',return_value=['1','2','3']), patch.object(b,'run',side_effect=failed_restart):
+    try:
+        b.switch_location('Montreal',True,'on','auto')
+    except RuntimeError as error:
+        assert str(error)=='simulated restart failure'
+    else:
+        raise AssertionError('Expected failed restart')
+assert b.guarded()
+print('Live firewall retained during simulated location switch failure')
+PY
+if probe 192.0.2.2; then echo "Unexpected direct connection after failed switch"; exit 1; fi
 nft delete table inet avm_guard
 nft add table inet avm_guard
 python3 -c 'import backend; assert not backend.guarded(); backend.guard(False); assert not backend.has_guard_table()'
