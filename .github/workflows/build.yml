@@ -66,13 +66,21 @@ jobs:
           test ! -e /opt/adguardvpn_cli
           sudo apt-get update -qq
           sudo apt-get install -y ./*.deb
-          sudo /usr/lib/avm/backend status | python3 -c 'import json,sys; assert json.load(sys.stdin)["mode"]=="install"'
-          sudo /usr/lib/avm/backend install | python3 -c 'import json,sys; state=json.load(sys.stdin); print(state["mode"]); assert state["mode"]=="login"'
-          /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import cli_trust; assert cli_trust.preflight()=="ready"'
+          # Model stock system directories without trusting the runner's writable tool paths.
+          sudo unshare --mount --propagation private /bin/bash -euo pipefail <<'CHECK'
+          export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          mount -t tmpfs -o mode=755 tmpfs /usr/local
+          mkdir -m755 /usr/local/bin
+          mount -t tmpfs -o mode=755 tmpfs /opt
+          /usr/lib/avm/backend status | python3 -c 'import json,sys; assert json.load(sys.stdin)["mode"]=="install"'
+          response=$(/usr/lib/avm/backend install)
+          python3 -c 'import json,sys; state=json.load(sys.stdin); print(state["mode"]); assert state["mode"]=="login"' <<< "$response"
+          runuser -u runner -- /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import cli_trust; assert cli_trust.preflight()=="ready"'
           /usr/local/bin/adguardvpn-cli --version
-          sudo apt-get remove -y adguard-vpn-manager
+          apt-get remove -y adguard-vpn-manager
           test ! -e /usr/bin/avm
           test -x /usr/local/bin/adguardvpn-cli
+          CHECK
   release:
     needs: [build, fresh-install]
     if: startsWith(github.ref, 'refs/tags/v')
