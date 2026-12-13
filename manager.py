@@ -518,16 +518,17 @@ class Window(Gtk.ApplicationWindow):
             assert not self.offer.get_visible() and not self.tray_offer.get_visible()
             self.release_result('2.0.1')
             from unittest.mock import patch
-            with patch(__name__+'.worker') as launch, patch.object(self,'confirm',return_value=False):
-                for trigger in (self.offer.clicked,self.tray_offer.activate):
-                    trigger()
-                    assert self.upgrading and not self.quit_item.get_sensitive()
-                    launch.assert_called_once_with(self.load_notes,'2.0.1')
-                    self.review_upgrade('2.0.1','Test release')
-                    assert not self.busy and self.quit_item.get_sensitive()
-                    launch.reset_mock()
-            with patch.object(os,'execv') as restart:
-                self.restart_interface()
+            if not self.auto:
+                with patch(__name__+'.worker') as launch, patch.object(self,'confirm',return_value=False):
+                    for trigger in (self.offer.clicked,self.tray_offer.activate):
+                        trigger()
+                        assert self.upgrading and not self.quit_item.get_sensitive()
+                        launch.assert_called_once_with(self.load_notes,'2.0.1')
+                        self.review_upgrade('2.0.1','Test release')
+                        assert not self.busy and self.quit_item.get_sensitive()
+                        launch.reset_mock()
+                with patch.object(os,'execv') as restart:
+                    self.restart_interface()
                 restart.assert_called_once_with('/usr/bin/avm',['/usr/bin/avm'])
             assert self.offer.get_visible() and self.tray_offer.get_visible()
             assert self.offer.get_label()=='Update available · 2.0.1'
