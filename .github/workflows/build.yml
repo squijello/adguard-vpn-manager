@@ -28,7 +28,7 @@ jobs:
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             sudo /usr/lib/avm/access revoke
             echo "Upgrade from 1.0.2 preserved enrollment"
-            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import updates; print("GitHub latest stable version:",updates.latest())'
+
           fi
           test "$(sudo stat -c '%a:%U' /var/lib/avm)" = 700:root
           sudo install -d -m 775 /var/lib/avm/.local/share/adguardvpn-cli
@@ -54,6 +54,21 @@ jobs:
           test ! -e /usr/bin/avm
           test ! -e /usr/lib/avm/control
           echo "Reinstall preserved access and removal cleared the helper and enrollment"
+      - name: Validate the released metadata with the source parser
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/squijello/adguard-vpn-manager/releases/latest > latest.json
+          /usr/bin/python3 -I - <<'PYTHON'
+          import sys
+          from unittest.mock import patch
+          sys.path.insert(0,'.')
+          import updates
+          with patch.object(updates.subprocess,'run') as request:
+              request.return_value.stdout=open('latest.json','rb').read()
+              print('GitHub latest stable version:',updates.latest())
+          PYTHON
       - id: package
         run: |
           version=$(cat VERSION)
