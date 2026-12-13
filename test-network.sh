@@ -80,6 +80,44 @@ blocked() { if probe "$1"; then echo "Unexpected access to $1"; exit 1; fi; }
 python3 -c 'import backend as b; b.guard(True,"off","off"); opts={}; assert b.guarded(network=opts); assert opts==dict(lan="off",tailscale="off"),opts'
 blocked 192.168.50.2
 blocked 192.0.2.2
+# Force actual NS/NA exchange with LAN disabled. Echo remains blocked.
+ip -6 neigh flush dev wired
+ip -n "$peer" -6 neigh flush dev remote
+if ip netns exec "$peer" ping -6 -q -c 1 -W 1 2001:db8::1 >/dev/null; then echo 'Unexpected direct IPv6 echo reply'; exit 1; fi
+ip -n "$peer" -6 neigh show 2001:db8::1 dev remote | grep -q lladdr
+ip -6 neigh flush dev wired
+# Inspect packets accepted by the output hook without changing AVM's table.
+nft add table inet observe
+nft 'add chain inet observe after_guard { type filter hook output priority 10; policy accept; }'
+nft 'add rule inet observe after_guard udp dport { 67, 547 } counter'
+python3 - <<'PY'
+import socket as s
+from contextlib import closing
+with closing(s.socket(s.AF_INET,s.SOCK_DGRAM)) as v4:
+    v4.setsockopt(s.SOL_SOCKET,s.SO_BROADCAST,1)
+    v4.bind(('',68))
+    request=b'\x01'+bytes(235)+bytes.fromhex('63825363350103ff')
+    v4.sendto(request,('255.255.255.255',67))
+    v4.sendto(request,('192.0.2.2',67))
+    try:
+        v4.sendto(bytes(260),('192.0.2.2',67))
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('Non-DHCP UDP escaped')
+with closing(s.socket(s.AF_INET6,s.SOCK_DGRAM)) as v6:
+    v6.bind(('::',546))
+    v6.sendto(b'\x01abc',('ff02::1:2',547,0,s.if_nametoindex('wired')))
+    try:
+        v6.sendto(b'\x01abc',('2001:db8::2',547))
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('Unrestricted DHCPv6 destination')
+PY
+nft list chain inet observe after_guard | grep -q 'counter packets 3 '
+nft delete table inet observe
+echo 'DHCP client traffic and IPv6 neighbor discovery verified with LAN off'
 ip link set wired down
 ip link set wired name tailscale0
 ip link set tailscale0 up

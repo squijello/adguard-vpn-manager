@@ -88,3 +88,23 @@ class NetworkSettings(unittest.TestCase):
             for item in (old,dict(old,lan='off',tailscale='auto'),dict(old,lan='on',tailscale='off')):
                 path.write_text(json.dumps(item))
                 self.assertEqual(onboarding.preferences(path,Path(d)/'auto'),item)
+
+    def test_scoped_bootstrap_rules(self):
+        text=b.rules('','off','off')
+        dhcp=[line for line in text.splitlines() if 'udp sport' in line]
+        self.assertEqual(len(dhcp),3)
+        for rule in dhcp:
+            self.assertIn('meta skuid',rule)
+            if 'sport 68 ' in rule:
+                self.assertIn('@th,1952,32 0x63825363',rule)
+                self.assertIn('meta nfproto ipv4',rule)
+            else:
+                self.assertIn('ff02::1:2',rule)
+        nd=[line for line in text.splitlines() if 'icmpv6 type' in line]
+        self.assertEqual(len(nd),4)
+        for rule in nd:
+            self.assertIn('ip6 hoplimit 255',rule)
+            self.assertIn('icmpv6 code 0',rule)
+            self.assertIn('ip6 daddr',rule)
+        self.assertIn('ff02::1:ff00:0/104',text)
+        self.assertIn('ip6 length { 24, 32 }',text)

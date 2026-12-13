@@ -9,6 +9,7 @@ import stat
 import fcntl
 import json
 import ipaddress
+import pwd
 import os
 from pathlib import Path
 import re
@@ -114,9 +115,21 @@ def tail_rules(group,inode):
             f'socket cgroupv2 level {depth} "{group}" accept']
 
 
+def dhcp_clients():
+    # Zorin's NetworkManager runs as root. networkd uses its own service UID.
+    try:
+        uid=pwd.getpwnam('systemd-network').pw_uid
+    except KeyError:
+        return '0'
+    return f'{{ 0, {uid} }}' if uid else '0'
+
+
 def rules(tailscale,lan='on',ts='auto',inode=0):
     if lan not in ('on','off') or ts not in ('auto','off'):
         raise ValueError('Invalid kill-switch exceptions')
+    # Transport offsets include the eight-byte UDP header. BOOTREQUEST is
+    # payload byte 0 and the DHCP cookie starts at payload byte 236.
+    clients=dhcp_clients()
     chain=''
     overlay='oifname "tailscale0" drop'
     if ts=='auto':
@@ -134,9 +147,13 @@ def rules(tailscale,lan='on',ts='auto',inode=0):
   socket cgroupv2 level 1 "avm.slice" accept
   {overlay}
   {local}
-  udp sport 68 udp dport 67 accept
-  udp sport 546 udp dport 547 accept
-  ip6 hoplimit 255 icmpv6 type {{ nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert }} accept
+  meta nfproto ipv4 udp sport 68 udp dport 67 meta skuid {clients} @th,64,8 1 @th,1952,32 0x63825363 ip daddr 255.255.255.255 accept
+  meta nfproto ipv4 udp sport 68 udp dport 67 meta skuid {clients} @th,64,8 1 @th,1952,32 0x63825363 oiftype ether ip saddr != 0.0.0.0 ip daddr != 224.0.0.0/4 accept
+  ip6 daddr {{ ff02::1:2, fe80::/10 }} udp sport 546 udp dport 547 meta skuid {clients} @th,64,8 {{ 1, 3, 4, 5, 6, 8, 9, 11 }} accept
+  ip6 hoplimit 255 icmpv6 code 0 icmpv6 type nd-router-solicit ip6 daddr ff02::2 accept
+  ip6 hoplimit 255 icmpv6 code 0 icmpv6 type nd-neighbor-solicit ip6 daddr ff02::1:ff00:0/104 accept
+  ip6 hoplimit 255 icmpv6 code 0 icmpv6 type nd-neighbor-advert ip6 daddr ff02::1 accept
+  oiftype ether ip6 hoplimit 255 ip6 nexthdr ipv6-icmp icmpv6 code 0 icmpv6 type {{ nd-neighbor-solicit, nd-neighbor-advert }} ip6 daddr != ff00::/8 ip6 length {{ 24, 32 }} accept
  }}
 }}
 """
@@ -191,6 +208,11 @@ def reference_table(policy):
 
 def canonical_table(text):
     # nft may enumerate this anonymous ifname set in either order.
+    # Normalize only the trusted pair of service UIDs, never arbitrary rules.
+    clients=dhcp_clients()
+    if clients!='0':
+        uid=clients.split(', ')[1].split()[0]
+        text=text.replace('skuid { '+uid+', 0 }','skuid '+clients)
     return text.replace('oifname { "tun0", "lo" }','oifname { "lo", "tun0" }')
 
 
