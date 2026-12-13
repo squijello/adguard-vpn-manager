@@ -10,6 +10,7 @@ import gi
 # avm runs with Python isolated mode. Only load the packaged desktop module.
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'lib/avm'))
 import locations
+import updates
 import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
@@ -28,6 +29,7 @@ def helper(action, *args):
 APP_ID = 'io.github.squijello.VpnManager'
 GLib.set_prgname(APP_ID)
 GLib.set_application_name('AdGuard VPN Manager')
+VERSION = (Path(updates.__file__).parent/'VERSION').read_text().strip()
 CONFIG = Path(GLib.get_user_config_dir())
 PREFS = CONFIG/'avm.json'
 AUTO = CONFIG/'autostart/avm.desktop'
@@ -138,7 +140,7 @@ class Window(Gtk.ApplicationWindow):
         tools.pack_start(access,True,True,0)
         tools.add(self.logout)
         box.add(tools)
-        about=Gtk.Label(label='Unofficial client  ·  1.0.0')
+        about=Gtk.Label(label=f'Unofficial client  ·  {VERSION}')
         about.get_style_context().add_class('dim-label')
         box.add(about)
         self.restore_controls=[]
@@ -148,12 +150,22 @@ class Window(Gtk.ApplicationWindow):
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
         self.update.set_no_show_all(True)
+        self.next_check=None if smoke else 0
+        self.available=''
+        self.offer=Gtk.Button()
+        self.offer.set_no_show_all(True)
+        self.offer.connect('clicked',self.open_release)
+        self.panel.add(self.offer)
         self.tray=Tray.Indicator.new(APP_ID,APP_ID+'-offline',Tray.IndicatorCategory.SYSTEM_SERVICES)
         menu=Gtk.Menu()
         for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit interface',app.quit)]:
             item=Gtk.MenuItem(label=label)
             item.connect('activate',lambda _,fn=callback:fn())
             menu.append(item)
+        self.tray_offer=Gtk.MenuItem()
+        self.tray_offer.set_no_show_all(True)
+        self.tray_offer.connect('activate',self.open_release)
+        menu.insert(self.tray_offer,1)
         menu.show_all()
         self.tray.set_menu(menu)
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
@@ -169,6 +181,25 @@ class Window(Gtk.ApplicationWindow):
         else:
             self.auto=False
             self.setup_page()
+
+    def check_release(self):
+        try:
+            available=updates.check(self.catalog_file.with_name('release.json'),VERSION)
+        except OSError as exc:
+            print(f'Cannot cache release check: {exc}',file=sys.stderr)
+            available=''
+        GLib.idle_add(self.release_result,available)
+
+    def release_result(self,available):
+        self.next_check=time.monotonic()+3600
+        self.available=available
+        for widget in (self.offer,self.tray_offer):
+            widget.set_label(f'Update available · {available}')
+            widget.set_visible(bool(available))
+
+    def open_release(self,*_):
+        if self.available:
+            self.open_browser(updates.RELEASES+self.available)
 
     def picker(self,entry):
         row=Gtk.Box(spacing=6)
@@ -412,6 +443,19 @@ class Window(Gtk.ApplicationWindow):
             theme=Gtk.IconTheme.get_default()
             assert self.network_choice()==('on','auto')
             assert helper('network','Toronto','on','off','auto')[1]=='/usr/lib/avm/control'
+            assert not self.offer.get_visible() and not self.tray_offer.get_visible()
+            self.release_result('2.0.1')
+            from unittest.mock import patch
+            with patch.object(self,'open_browser') as launch:
+                self.offer.clicked()
+                self.tray_offer.activate()
+                assert launch.call_count==2
+                launch.assert_called_with('https://github.com/squijello/adguard-vpn-manager/releases/tag/v2.0.1')
+            assert self.offer.get_visible() and self.tray_offer.get_visible()
+            assert self.offer.get_label()=='Update available · 2.0.1'
+            self.release_result('')
+            self.next_check=None
+            assert not self.offer.get_visible() and not self.tray_offer.get_visible()
             assert not self.detail.get_selectable() and not self.detail.get_can_focus()
             desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
             assert desktop and desktop.get_name()=='AdGuard VPN Manager'
@@ -831,6 +875,12 @@ class Window(Gtk.ApplicationWindow):
                 self.execute('autoconnect')
             elif not online or (self.prefer_guard and not guard):
                 self.present()
+
+        # Wait for a settled state, especially during automatic connection at login.
+        if (not self.busy and (online or (mode=='offline' and guard is False))
+                and self.next_check is not None and time.monotonic()>=self.next_check):
+            self.next_check=None
+            worker(self.check_release)
 
     def execute(self,action):
         if self.busy:

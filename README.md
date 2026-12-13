@@ -4,16 +4,16 @@ A GTK desktop app for the AdGuard VPN command-line client. Search for a city, ch
 
 **Independent community project.** This application uses its own artwork. It is unaffiliated with AdGuard and has no endorsement from AdGuard. The vendor CLI is installed separately and is subject to its own terms.
 
-## Install 1.0.0
+## Install 1.0.1
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. The desktop tests used Zorin OS 18.2 on x86-64. Tailscale and a home network are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.0/adguard-vpn-manager_1.0.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.1/adguard-vpn-manager_1.0.1_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.1/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.0.0_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.0.1_all.deb
 ```
 
 The checksum checks file integrity. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -89,7 +89,9 @@ Before deployment verify browser login, observed city and public IP, IPv4 and IP
 
 The tray checks the service, process, interface, IPv4 route and guard on each poll. It checks the public IPv4 address via api.ipify.org bound to tun0 in a background worker, initially and roughly every 30 seconds. Checking connection means internet access has not yet been verified. A fresh terminal status command still probes tun0 and can take up to the network timeout. These checks sample connectivity and cannot rule out transient leaks.
 
-The CLI can take 27 seconds to report a city. Tracing showed attempts to bind to the physical Wi-Fi interface before it contacted the local VPN socket. The manager grants no new network exception. A single background CLI lookup gets up to 45 seconds. Confirmed cities are shared under /run/avm for the same interface index, PID and process start time. Refresh starts after four minutes and confirmation expires at five minutes. The configured destination is never substituted for the connected city. A standalone status check without a confirmed city reports unconfirmed and does not start a lookup. Leave the tray running for updates.
+The CLI can take 27 seconds to report a city. Tracing showed attempts to bind to the physical Wi-Fi interface before it contacted the local VPN socket. The manager grants no new network exception. A single background CLI lookup gets up to 45 seconds. Confirmed cities are shared under /run/avm for the same interface index, PID and process start time. Refresh starts after four minutes. A slow or failed refresh keeps the last confirmed city for that tunnel. A replacement tunnel requires a new confirmation. The configured destination is never substituted for the connected city. A standalone status check without a confirmed city reports unconfirmed and does not start a lookup. Leave the tray running for updates.
+
+Starting with 1.0.1, the desktop app checks the public GitHub Releases API once a day for stable manager updates. It waits for a verified connection or an ordinary disconnected state after startup. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. When a newer version is available, click the update notice in the window or tray menu to open its GitHub release. Installation is manual. Users on 1.0.0 must download their first upgrade manually.
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 

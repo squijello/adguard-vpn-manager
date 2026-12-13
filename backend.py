@@ -235,10 +235,12 @@ def session(key):
     return [interface,pid,start]
 
 
-def cached_city(key,age_limit=300):
+def cached_city(key,age_limit=None):
     try:
         record=json.loads((RUNTIME/'location.json').read_text())
-        if record['session']==session(key) and 0 <= time.clock_gettime(time.CLOCK_BOOTTIME)-record['time'] < age_limit:
+        # Age triggers a refresh. Only the tunnel identity expires a confirmed city.
+        age=time.clock_gettime(time.CLOCK_BOOTTIME)-record['time']
+        if record['session']==session(key) and age>=0 and (age_limit is None or age<age_limit):
             return record['city']
     except (OSError,KeyError,ValueError,TypeError,IndexError):
         pass

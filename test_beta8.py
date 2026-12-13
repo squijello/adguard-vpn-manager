@@ -101,9 +101,22 @@ class LiveMetadata(unittest.TestCase):
         self.session.side_effect=lambda k:[*k,'new']
         self.assertEqual(b.inspect()['city'],'')
 
-    def test_expiration(self):
+    def test_display_survives_expiration_and_refresh_timeout(self):
         b.lookup_city(self.key)
         with patch.object(b.time,'clock_gettime',return_value=10**10):
+            self.assertEqual(b.inspect()['city'],'MONTREAL')
+            self.assertFalse(b.cached_city(self.key,240))
+            cache=dict(key=self.key)
+            pool=Mock()
+            pending=Future()
+            pool.submit.return_value=pending
+            b.refresh_city({},cache,pool)
+            pool.submit.assert_called_once_with(b.lookup_city,self.key)
+            pending.set_exception(b.StatusTimeout())
+            info={}
+            b.refresh_city(info,cache,pool)
+            self.assertEqual(info['city'],'MONTREAL')
+            self.keyfn.return_value=('5','101')
             self.assertEqual(b.inspect()['city'],'')
 
     def test_stale_worker(self):
