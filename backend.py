@@ -304,6 +304,29 @@ def lookup_city(key):
         return city
 
 
+def prime_status_city():
+    """Share the tray lookup without holding up a disconnect or location switch."""
+    try:
+        key=tunnel_key()
+        if key is None or cached_city(key,240):
+            return
+        if lookup_city(key) is not None:
+            return
+        # Another monitor owns the lookup. Wait only for its result, never
+        # queue a second slow CLI call. snapshot() checks the live tunnel again.
+        deadline=time.monotonic()+45
+        while time.monotonic()<deadline and not cached_city(key,240):
+            with (RUNTIME/'location.lock').open('a') as lock:
+                if try_lock(lock):
+                    return
+            time.sleep(.5)
+            if tunnel_key()!=key:
+                return
+    except (OSError,RuntimeError,sp.SubprocessError,ValueError):
+        # City metadata is optional. Never suppress errors from snapshot().
+        return
+
+
 def inspect(cache=None):
     key=tunnel_key()
     if key is None:
@@ -522,6 +545,8 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
     if action=='locations':
         print(json.dumps(location_list()))
         return
+    if action=='status':
+        prime_status_city()
     with open('lock','a') as lock, open('command.lock','a') as command:
         if action=='watch':
             return watch(lock)

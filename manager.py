@@ -5,10 +5,42 @@ import subprocess as sp
 import sys
 import threading
 import time
-import gi
 
 # avm runs with Python isolated mode. Only load the packaged desktop module.
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'lib/avm'))
+
+
+def terminal_status(args):
+    if args not in (['status'], ['status','--json']):
+        sys.exit('Usage: avm status [--json]')
+    result=sp.run(['/usr/bin/pkexec','/usr/lib/avm/control','status'],
+                  stdout=sp.PIPE,text=True)
+    if result.returncode:
+        return result.returncode
+    info=json.loads(result.stdout)
+    mode=info['mode']
+    if '--json' in args:
+        print(json.dumps(info))
+    else:
+        print('AVM:',mode)
+        if mode=='online':
+            if info.get('city'):
+                print('Connected city:',info['city'].title())
+            else:
+                print('Connected city: unconfirmed')
+                if info.get('requested_location'):
+                    print('Requested location:',info['requested_location'])
+            print('Tunnel IPv4:',info['ip'])
+        if info.get('error'):
+            print(info['error'])
+        print('Kill switch:',{True:'on',False:'off'}.get(info.get('guard'),'unknown'))
+    return int(mode=='error')
+
+
+if __name__=='__main__' and sys.argv[1:2]==['status']:
+    sys.exit(terminal_status(sys.argv[1:]))
+
+import gi
 import locations
 import updates
 import upgrade
