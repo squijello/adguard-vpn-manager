@@ -180,7 +180,7 @@ class Window(Gtk.ApplicationWindow):
         tools.add(self.logout)
         box.add(tools)
         about=Gtk.Label(label=f'Unofficial client  ·  {VERSION}')
-        about.get_style_context().add_class('dim-label')
+        about.set_opacity(0.72)  # Keep the theme foreground, with a softer contrast than body text.
         box.add(about)
         self.check_button=Gtk.Button(label='Check for updates')
         self.check_button.set_tooltip_text('Check GitHub for a new version of AdGuard VPN Manager')
