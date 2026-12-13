@@ -11,4 +11,14 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/avm/control</annotate>
   </action>
+  <action id="io.github.squijello.avm.upgrade">
+    <description>Upgrade AdGuard VPN Manager</description>
+    <message>Administrator approval is required to install a signed AdGuard VPN Manager update</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/avm/upgrade.py</annotate>
+  </action>
 </policyconfig>

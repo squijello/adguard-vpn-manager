@@ -1,4 +1,4 @@
-"""Unprivileged, notification-only checks for stable manager releases."""
+"""Unprivileged checks for stable manager releases."""
 import json
 import os
 import re
@@ -19,6 +19,10 @@ def version(value):
 
 
 def latest():
+    return release()["tag_name"][1:]
+
+
+def release():
     result = subprocess.run(
         ['/usr/bin/curl', '-q', '-fsS', '--max-time', '10', '--max-filesize', '262144',
          '--user-agent', 'AdGuard-VPN-Manager', API],
@@ -27,7 +31,7 @@ def latest():
     if isinstance(data, dict) and data.get('draft') is False and data.get('prerelease') is False:
         tag = data.get('tag_name')
         if isinstance(tag, str) and tag.startswith('v') and version(tag[1:]):
-            return tag[1:]
+            return data
     raise ValueError('Expected a stable GitHub release')
 
 
@@ -54,3 +58,13 @@ def check(path, installed):
             json.dump(dict(checked=now, version=candidate), out)
         os.replace(out.name, path)
     return candidate if version(candidate) > version(installed) else ''
+
+
+def release_notes(target):
+    data = release()
+    if data['tag_name'] != 'v'+target:
+        raise ValueError('Release changed')
+    notes = data.get('body') or ''
+    if not isinstance(notes,str):
+        raise ValueError('Invalid notes')
+    return notes.split('## Installation')[0].strip()[:650]

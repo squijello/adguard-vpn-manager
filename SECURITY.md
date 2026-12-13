@@ -35,3 +35,9 @@ The interface sends a single fixed L byte over the authorized monitor pipe to re
 Root-private /run/avm holds a location record and advisory locks. The record can supply a display name only. Online status, active protection and update availability do not come from this record.
 
 A live location switch requires a managed tunnel, an approved CLI path and no legacy firewall. It runs under the foreground command lock and restarts only the dedicated unit. An existing guard remains untouched. A temporary guard is removed only after a new session and tunnel-bound IPv4 connectivity are verified and the switch was requested with protection off. LAN and Tailscale exceptions still apply. City metadata is confirmed separately.
+
+## Manager updates
+
+The initial manual package is a trust decision. Beginning with 1.0.3, an approved in-app update downloads a temporary GitHub CLI 2.107.0 verifier from cli/cli. Its architecture-specific SHA-256 is pinned in upgrade.py. The verifier is extracted temporarily and never installed. The desktop and administrator helper independently verify GitHub Actions build provenance with packaged trust roots, the expected repository, .github/workflows/build.yml, refs/heads/main and GitHub-hosted runners. This trusts the project maintainers and the GitHub signing infrastructure. Release notes are informational. Only the signed package can be installed.
+
+The helper accepts a numeric version and bounded bytes over standard input. It checks the package name, architecture and version, refuses downgrades, and runs dpkg without fetching dependencies. Installation requires a separate administrator approval even with passwordless VPN controls. A package manager failure can require manual repair. An expired trust root or unavailable verifier may require a manual upgrade. No installer changes the firewall to fetch an update.

@@ -11,6 +11,9 @@ import gi
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'lib/avm'))
 import locations
 import updates
+import upgrade
+import os
+import tempfile
 import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
@@ -156,6 +159,7 @@ class Window(Gtk.ApplicationWindow):
         self.update.set_no_show_all(True)
         self.next_check=None if smoke else 0
         self.available=''
+        self.upgrading=False
         self.offer=Gtk.Button()
         self.offer.set_no_show_all(True)
         self.offer.connect('clicked',self.open_release)
@@ -166,6 +170,7 @@ class Window(Gtk.ApplicationWindow):
             item=Gtk.MenuItem(label=label)
             item.connect('activate',lambda _,fn=callback:fn())
             menu.append(item)
+        self.quit_item=item
         self.tray_offer=Gtk.MenuItem()
         self.tray_offer.set_no_show_all(True)
         self.tray_offer.connect('activate',self.open_release)
@@ -202,8 +207,71 @@ class Window(Gtk.ApplicationWindow):
             widget.set_visible(bool(available))
 
     def open_release(self,*_):
-        if self.available:
-            self.open_browser(updates.RELEASES+self.available)
+        if self.busy or not self.available:
+            return
+        self.present()
+        self.busy=self.upgrading=True
+        self.panel.set_sensitive(False)
+        self.tray_offer.set_sensitive(False)
+        self.quit_item.set_sensitive(False)
+        self.offer.set_label('Loading release notes…')
+        worker(self.load_notes,self.available)
+
+    def load_notes(self,target):
+        try:
+            notes=updates.release_notes(target)
+        except Exception:
+            GLib.idle_add(self.end_upgrade,'Could not load the current release. Try again later.')
+            return
+        GLib.idle_add(self.review_upgrade,target,notes)
+
+    def review_upgrade(self,target,notes):
+        detail=(notes+'\n\nThe manager will download the package and a temporary GitHub signature verifier. '
+                'Administrator approval is required. Only the interface will restart.')
+        if not self.confirm(f'Update VPN Manager to {target}?',detail,'Update'):
+            self.end_upgrade()
+            return
+        self.offer.set_label('Downloading and verifying…')
+        worker(self.install_upgrade,target)
+
+    def install_upgrade(self,target):
+        message='Download or signature verification failed. No update was installed.'
+        try:
+            parts=upgrade.download(target)
+            with tempfile.TemporaryDirectory() as folder:
+                upgrade.verify(Path(folder),target,parts)
+            GLib.idle_add(self.offer.set_label,'Waiting for approval and installation…')
+            message='Installation failed. Check the installed version before retrying.'
+            result=sp.run(['/usr/bin/pkexec','--disable-internal-agent','/usr/lib/avm/upgrade.py',target],
+                          input=upgrade.encode(parts))
+            if result.returncode in (126,127):
+                GLib.idle_add(self.end_upgrade,'Administrator approval was cancelled or unavailable.')
+            elif result.returncode:
+                GLib.idle_add(self.end_upgrade,message)
+            else:
+                GLib.idle_add(self.restart_interface)
+        except Exception as exc:
+            print(f'Manager update failed: {exc}',file=sys.stderr)
+            GLib.idle_add(self.end_upgrade,message)
+
+    def restart_interface(self):
+        try:
+            os.execv('/usr/bin/avm',['/usr/bin/avm'])
+        except OSError:
+            self.end_upgrade('Update installed. Quit the interface and reopen VPN Manager.')
+
+    def end_upgrade(self,error=None):
+        self.busy=self.upgrading=False
+        self.panel.set_sensitive(True)
+        self.tray_offer.set_sensitive(True)
+        self.quit_item.set_sensitive(True)
+        self.release_result(self.available)
+        if error:
+            dialog=Gtk.MessageDialog(transient_for=self,modal=True,buttons=Gtk.ButtonsType.CLOSE,
+                                     text='VPN Manager update')
+            dialog.format_secondary_text(error)
+            dialog.run()
+            dialog.destroy()
 
     def picker(self,entry):
         row=Gtk.Box(spacing=6)
@@ -450,11 +518,17 @@ class Window(Gtk.ApplicationWindow):
             assert not self.offer.get_visible() and not self.tray_offer.get_visible()
             self.release_result('2.0.1')
             from unittest.mock import patch
-            with patch.object(self,'open_browser') as launch:
-                self.offer.clicked()
-                self.tray_offer.activate()
-                assert launch.call_count==2
-                launch.assert_called_with('https://github.com/squijello/adguard-vpn-manager/releases/tag/v2.0.1')
+            with patch(__name__+'.worker') as launch, patch.object(self,'confirm',return_value=False):
+                for trigger in (self.offer.clicked,self.tray_offer.activate):
+                    trigger()
+                    assert self.upgrading and not self.quit_item.get_sensitive()
+                    launch.assert_called_once_with(self.load_notes,'2.0.1')
+                    self.review_upgrade('2.0.1','Test release')
+                    assert not self.busy and self.quit_item.get_sensitive()
+                    launch.reset_mock()
+            with patch.object(os,'execv') as restart:
+                self.restart_interface()
+                restart.assert_called_once_with('/usr/bin/avm',['/usr/bin/avm'])
             assert self.offer.get_visible() and self.tray_offer.get_visible()
             assert self.offer.get_label()=='Update available · 2.0.1'
             self.release_result('')
