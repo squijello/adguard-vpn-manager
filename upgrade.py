@@ -44,7 +44,7 @@ def verifier_url():
 
 
 def validate_target(target, installed):
-    if not updates.version(installed) or updates.version(target) <= updates.version(installed):
+    if not updates.newer(target, installed):
         raise ValueError('Expected a newer stable version')
 
 

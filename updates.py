@@ -44,6 +44,21 @@ def version(value):
     return ()
 
 
+def newer(target, installed):
+    # Only the installed Debian package may be a release candidate.
+    # Stable GitHub tags and download targets still use the strict parser.
+    candidate = version(target)
+    if not candidate or not isinstance(installed, str):
+        return False
+    number, marker, suffix = installed.partition('~')
+    current = version(number)
+    if not current:
+        return False
+    if marker:
+        return bool(re.fullmatch(r'rc[1-9][0-9]{0,5}', suffix)) and candidate >= current
+    return candidate > current
+
+
 def latest():
     return release()["tag_name"][1:]
 
@@ -61,7 +76,7 @@ def release():
     raise ValueError('Expected a stable GitHub release')
 
 
-def check(path, installed, interval=DAY):
+def check(path, installed, interval=DAY, *, manual=False):
     now = int(time.time())
     try:
         record = json.loads(path.read_text())
@@ -73,17 +88,19 @@ def check(path, installed, interval=DAY):
     candidate = record.get('version')
     if not version(candidate):
         candidate = ''
-    if type(previous) is not int or not 0 <= now - previous < interval:
+    if manual or type(previous) is not int or not 0 <= now - previous < interval:
         try:
             candidate = latest()
         except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
+            if manual:
+                raise
             # Keep a known offer if GitHub is unavailable.
             pass
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as out:
             json.dump(dict(checked=now, version=candidate), out)
         os.replace(out.name, path)
-    return candidate if version(candidate) > version(installed) else ''
+    return candidate if newer(candidate, installed) else ''
 
 
 def release_notes(target):

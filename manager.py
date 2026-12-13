@@ -182,6 +182,13 @@ class Window(Gtk.ApplicationWindow):
         about=Gtk.Label(label=f'Unofficial client  ·  {VERSION}')
         about.get_style_context().add_class('dim-label')
         box.add(about)
+        self.check_button=Gtk.Button(label='Check for updates')
+        self.check_button.set_tooltip_text('Check GitHub for a new version of AdGuard VPN Manager')
+        self.check_button.connect('clicked',self.manual_check)
+        self.check_button.set_sensitive(False)
+        self.checking_release=False
+        self.reset_check_id=None
+        box.add(self.check_button)
         self.restore_controls=[]
         self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
                               self.lan,self.tail,tools)
@@ -223,17 +230,51 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
-    def check_release(self,interval):
-        try:
-            available=updates.check(self.catalog_file.with_name('release.json'),VERSION,interval)
-        except OSError as exc:
-            print(f'Cannot cache release check: {exc}',file=sys.stderr)
-            available=''
-        GLib.idle_add(self.check_finished,available)
+    def update_check_button(self):
+        mode=self.info.get('mode')
+        ready=mode=='online' or (mode=='offline' and self.info.get('guard') is False)
+        self.check_button.set_sensitive(ready and not self.checking_release)
 
-    def check_finished(self,available):
-        self.schedule.finished()
-        self.release_result(available)
+    def manual_check(self,*_):
+        if self.busy or not self.check_button.get_sensitive():
+            return
+        self.start_check(updates.DAY,True)
+
+    def start_check(self,interval,manual=False):
+        self.checking_release=True
+        self.update_check_button()
+        if manual:
+            if self.reset_check_id:
+                GLib.source_remove(self.reset_check_id)
+                self.reset_check_id=None
+            self.check_button.set_label('Checking…')
+        worker(self.check_release,interval,manual)
+
+    def check_release(self,interval,manual):
+        try:
+            available=updates.check(self.catalog_file.with_name('release.json'),VERSION,interval,manual=manual)
+        except Exception as exc:
+            print(f'Manager release check failed: {exc}',file=sys.stderr)
+            available=None
+        GLib.idle_add(self.check_finished,available,manual)
+
+    def reset_check_label(self):
+        self.check_button.set_label('Check for updates')
+        self.reset_check_id=None
+        return False
+
+    def check_finished(self,available,manual):
+        self.checking_release=False
+        if not manual:
+            self.schedule.finished()
+        if available is not None:
+            self.release_result(available)
+        if manual:
+            label='Check failed · Try again' if available is None else (
+                'Update available' if available else 'No newer release')
+            self.check_button.set_label(label)
+            self.reset_check_id=GLib.timeout_add_seconds(5,self.reset_check_label)
+        self.update_check_button()
 
     def release_result(self,available):
         self.available=available
@@ -242,7 +283,7 @@ class Window(Gtk.ApplicationWindow):
             widget.set_visible(bool(available))
 
     def open_release(self,*_):
-        if self.busy or not self.available:
+        if self.busy or self.checking_release or not self.available:
             return
         self.present()
         self.busy=self.upgrading=True
@@ -623,6 +664,22 @@ class Window(Gtk.ApplicationWindow):
                 offline=dict(mode='offline',guard=False)
                 self.show_state(offline)
                 self.show_state(offline)
+                with patch(__name__+'.worker') as launch, patch.object(GLib,'timeout_add_seconds',return_value=None):
+                    self.check_button.clicked()
+                    self.manual_check()
+                    launch.assert_called_once_with(self.check_release,updates.DAY,True)
+                    assert not self.check_button.get_sensitive()
+                    self.check_finished('2.0.1',True)
+                    assert self.offer.get_visible() and self.tray_offer.get_visible()
+                    self.check_button.clicked()
+                    self.check_finished(None,True)
+                    assert 'failed' in self.check_button.get_label() and self.available=='2.0.1'
+                    self.check_button.clicked()
+                    self.check_finished('',True)
+                    assert self.check_button.get_label()=='No newer release'
+                    assert self.check_button.get_sensitive() and not self.offer.get_visible()
+                    self.reset_check_label()
+                    print('Manual check, retry and existing offer preservation verified')
                 assert self.watch_input.getvalue()=='L'
                 self.catalog_done([])
                 assert self.pickers[0][2].get_visible()
@@ -1046,12 +1103,13 @@ class Window(Gtk.ApplicationWindow):
             elif not online or (self.prefer_guard and not guard):
                 self.present()
 
+        self.update_check_button()
         # Wait for a settled state, especially during automatic connection at login.
         if (not self.busy and (online or (mode=='offline' and guard is False))
-                and self.schedule is not None):
+                and self.schedule is not None and not self.checking_release):
             interval=self.schedule.due()
             if interval is not None:
-                worker(self.check_release,interval)
+                self.start_check(interval)
 
     def execute(self,action):
         if self.busy:

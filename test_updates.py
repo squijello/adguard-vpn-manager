@@ -63,6 +63,19 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(self.check(), '')
         self.run.assert_called_once()
 
+    def test_manual_refresh_and_failure(self):
+        self.response(tag_name='v1.0.5')
+        self.assertEqual(self.check('1.0.6~rc1'),'')
+        self.response(tag_name='v1.0.6')
+        self.assertEqual(u.check(self.path,'1.0.6~rc1',manual=True),'1.0.6')
+        self.assertEqual(self.run.call_count,2)
+        saved=self.path.read_bytes()
+        self.run.side_effect=subprocess.TimeoutExpired('curl',12)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            u.check(self.path,'1.0.6~rc1',manual=True)
+        self.assertEqual(self.path.read_bytes(),saved)
+        self.assertEqual(self.check('1.0.6~rc1'),'1.0.6')
+
     def test_startup_across_short_sessions(self):
         self.response(tag_name='v1.0.3')
         self.assertEqual(self.check('1.0.3'), '')

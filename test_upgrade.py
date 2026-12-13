@@ -14,6 +14,14 @@ class Upgrade(unittest.TestCase):
                 u.validate_target(bad,'1.0.3')
         u.validate_target('1.0.10','1.0.3')
 
+    def test_rc_upgrade_only_to_stable(self):
+        u.validate_target('1.0.6','1.0.6~rc1')
+        for target,installed in [('1.0.5','1.0.6~rc1'),('1.0.6~rc2','1.0.6~rc1'),
+                                 ('1.0.6','1.0.6~'),('1.0.6','1.0.6~rc1/..'),
+                                 ('1.0.6','1.0.6')]:
+            with self.assertRaises(ValueError):
+                u.validate_target(target,installed)
+
     def test_transport(self):
         data=[b'deb',b'proof',b'verifier']
         self.assertEqual(u.receive(io.BytesIO(u.encode(data))),data)
