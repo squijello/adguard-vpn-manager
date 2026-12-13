@@ -277,8 +277,17 @@ class Window(Gtk.ApplicationWindow):
                 upgrade.verify(Path(folder),target,parts)
             GLib.idle_add(self.offer.set_label,'Waiting for approval and installation…')
             message='Installation failed. Check the installed version before retrying.'
-            result=sp.run(['/usr/bin/pkexec','--disable-internal-agent','/usr/lib/avm/upgrade.py',target],
-                          input=upgrade.encode(parts))
+            payload=upgrade.encode(parts)
+            result=sp.Popen(['/usr/bin/pkexec','--disable-internal-agent','/usr/lib/avm/upgrade.py',target],
+                            stdin=sp.PIPE)
+            try:
+                result.communicate(input=payload,timeout=300)
+            except sp.TimeoutExpired:
+                # A privileged helper may already be running dpkg. Close the
+                # transfer and reap asynchronously, never wait on the GTK path.
+                result.stdin.close()
+                worker(result.wait)
+                raise
             if result.returncode in (126,127):
                 GLib.idle_add(self.end_upgrade,'Administrator approval was cancelled or unavailable.')
             elif result.returncode:
@@ -562,6 +571,21 @@ class Window(Gtk.ApplicationWindow):
                         self.review_upgrade('2.0.1','Test release')
                         assert not self.busy and self.quit_item.get_sensitive()
                         launch.reset_mock()
+                with patch.object(upgrade,'download',return_value=[b'a',b'b',b'c']), \
+                     patch.object(upgrade,'verify'), patch.object(sp,'Popen') as proc, \
+                     patch.object(GLib,'idle_add',side_effect=lambda fn,*args:fn(*args)), \
+                     patch.object(Gtk,'MessageDialog') as dialog, patch(__name__+'.worker') as reap:
+                    proc.return_value.communicate.side_effect=sp.TimeoutExpired('pkexec',300)
+                    self.busy=self.upgrading=True
+                    self.panel.set_sensitive(False)
+                    self.install_upgrade('2.0.1')
+                    assert proc.return_value.communicate.call_args.kwargs['timeout']==300
+                    proc.return_value.stdin.close.assert_called_once()
+                    reap.assert_called_once_with(proc.return_value.wait)
+                    assert not self.busy and not self.upgrading and self.panel.get_sensitive()
+                    dialog.return_value.format_secondary_text.assert_called_once_with(
+                        'Installation failed. Check the installed version before retrying.')
+                    print('Update timeout restored the interface')
                 with patch.object(os,'execv') as restart:
                     self.restart_interface()
                 restart.assert_called_once_with('/usr/bin/avm',['/usr/bin/avm'])
