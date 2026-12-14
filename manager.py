@@ -51,6 +51,8 @@ import tempfile
 import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
+gi.require_version('Gdk','3.0')
+from gi.repository import Gdk
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 import dialogs
@@ -92,8 +94,25 @@ class Window(Gtk.ApplicationWindow):
         self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
-        self.summary=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
-        self.panel.add(self.summary)
+        # Only onboarding has its own size. Both desktop pages share one allocation.
+        self.pages=Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+                             transition_duration=180)
+        self.panel.add(self.pages)
+        self.summary=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=16)
+        self.pages.add_named(self.summary,'connection')
+        self.settings=Gtk.ScrolledWindow()
+        self.settings.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        self.pages.add_named(self.settings,'settings')
+        header=Gtk.HeaderBar(show_close_button=True,has_subtitle=False)
+        self.navigation=Gtk.Button()
+        self.navigation.connect('clicked',self.navigate)
+        self.navigation.get_style_context().add_class('flat')
+        header.pack_start(self.navigation)
+        self.set_titlebar(header)
+        header.show_all()
+        self.show_page(False)
+        self.connect_after('key-press-event',self.back_key)
+        self.panel.bind_property('sensitive',self.navigation,'sensitive',0)
         self.stack=Gtk.Stack()
         self.stack.set_homogeneous(False)
         self.stack.add_named(self.panel,'main')
@@ -133,7 +152,8 @@ class Window(Gtk.ApplicationWindow):
         self.row(self.summary,'Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
-        box=self.build_settings()
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        self.settings.add(box)
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
         self.catalog=[]
         self.loading=False
@@ -151,14 +171,15 @@ class Window(Gtk.ApplicationWindow):
             except (OSError,ValueError):
                 pass
         self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='VPN location')
-        box.add(Gtk.Label(label='VPN location',xalign=0))
+        self.location_label=Gtk.Label(label='<b>VPN location</b>',use_markup=True,xalign=0)
+        box.add(self.location_label)
         box.add(self.picker(self.city))
         self.saved_city=self.city.get_text()
         self.city.connect('activate',self.apply_location)
         self.city.set_tooltip_text('Choose a location or type a city and press Enter. Switching reconnects the VPN.')
         self.city_signal=self.city.connect('changed',self.city_changed)
         box.add(Gtk.Separator())
-        box.add(Gtk.Label(label='Kill switch exceptions',xalign=0))
+        box.add(Gtk.Label(label='<b>Kill switch exceptions</b>',use_markup=True,xalign=0))
         self.network=(prefs.get('lan','on'),prefs.get('tailscale','auto'))
         self.lan=Gtk.Switch(active=self.network[0]=='on')
         self.lan.set_tooltip_text('Allow direct access to private networks, local DNS and device discovery. Turning this off can interrupt local DNS.')
@@ -187,7 +208,7 @@ class Window(Gtk.ApplicationWindow):
         box.add(tools)
         about=Gtk.Label(label=f'Unofficial client  ·  {VERSION}')
         about.set_opacity(0.72)  # Keep the theme foreground, with a softer contrast than body text.
-        box.add(about)
+        box.pack_start(about,True,True,0)
         self.check_button=Gtk.Button(label='Check for updates')
         self.check_button.set_tooltip_text('Check GitHub for a new version of AdGuard VPN Manager')
         self.check_button.connect('clicked',self.manual_check)
@@ -225,9 +246,7 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
         # Realize the contents without mapping a window at graphical login.
         self.panel.show_all()
-        # Reserve the Settings controls' width even while they are collapsed.
-        # The 20 px window borders bring the usual width to 352 logical pixels.
-        self.stack.set_size_request(max(312,box.get_preferred_width()[1]),-1)
+        self.pages.set_size_request(max(312,box.get_preferred_width()[1]),336)
         if smoke:
             GLib.idle_add(self.smoke,app)
         elif prefs:
@@ -237,55 +256,27 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
-    def build_settings(self):
-        # XWayland exposes an X11 display but the compositor owns placement.
-        inline=(self.get_display().__gtype__.name=='GdkX11Display'
-                and os.environ.get('XDG_SESSION_TYPE','').lower()!='wayland'
-                and not os.environ.get('WAYLAND_DISPLAY'))
-        self.settings=Gtk.Expander(label='Settings')
-        self.panel.add(self.settings)
-        view=Gtk.ScrolledWindow()
-        view.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
-        self.settings.add(view)
-        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
-                    spacing=8 if inline else 4,
-                    margin_top=10 if inline else 4)
-        view.add(box)
-        self.settings.connect('notify::expanded',self.fit_settings,box,inline)
-        return box
+    def show_page(self,settings):
+        label='Back to connection' if settings else 'Settings'
+        icon='go-previous-symbolic' if settings else 'applications-system-symbolic'
+        self.navigation.set_image(Gtk.Image.new_from_icon_name(icon,Gtk.IconSize.BUTTON))
+        self.navigation.set_tooltip_text(label)
+        self.navigation.get_accessible().set_name(label)
+        self.set_title('Settings' if settings else 'AdGuard VPN Manager')
+        self.pages.set_visible_child_name('settings' if settings else 'connection')
+        if settings:
+            self.settings.get_vadjustment().set_value(0)
 
-    def fit_settings(self,settings,_,box,inline):
-        if not settings.get_expanded():
-            self.summary.show()
-            return
-        window=self.get_window()
-        if not window:
-            return
-        view=settings.get_child()
-        view.get_vadjustment().set_value(0)
-        monitor=self.get_display().get_monitor_at_window(window) if inline else None
-        view.set_propagate_natural_height(monitor is not None)
-        if monitor:
-            self.fit_inline_settings(view,box,monitor.get_workarea())
-            return
+    def navigate(self,*_):
+        self.show_page(self.pages.get_visible_child()==self.summary)
+        self.navigation.grab_focus()
 
-        # Replace the summary without changing the window height. Keep the
-        # expander header outside the scrollable area so it remains reachable.
-        room=self.summary.get_allocated_height()+self.panel.get_spacing()
-        self.summary.hide()
-        view.set_size_request(-1,room)
-
-    def fit_inline_settings(self,view,box,area):
-        frame=self.get_window().get_frame_extents()
-        growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
-        margin=8
-        room=area.height-frame.height-2*margin
-        view.set_size_request(-1,-1)
-        view.set_max_content_height(max(1,room))
-        y=area.y+margin+max(0,room-growth)
-        if frame.y>y:
-            x,current_y=self.get_position()
-            self.move(x,current_y-(frame.y-y))
+    def back_key(self,_,event):
+        if (event.keyval==Gdk.KEY_Escape and self.navigation.is_sensitive()
+                and self.pages.get_visible_child()==self.settings):
+            self.navigate()
+            return True
+        return False
 
     def update_check_button(self):
         mode=self.info.get('mode')
@@ -555,6 +546,7 @@ class Window(Gtk.ApplicationWindow):
         self.next.connect('clicked',self.finish_setup)
         page.add(self.next)
         page.show_all()
+        self.navigation.hide()
         self.stack.set_visible_child_name('setup')
         self.detect_startup()
         self.check_setup_cli()
@@ -650,6 +642,7 @@ class Window(Gtk.ApplicationWindow):
             self.notice.set_text(str(exc))
             return
         self.stack.set_visible_child_name('main')
+        self.navigation.show()
         worker(self.watch)
 
     def smoke(self,app):
@@ -753,7 +746,7 @@ class Window(Gtk.ApplicationWindow):
             print('Launcher, icon names, tray assets and non-selectable status verified')
             if not self.auto:
                 self.setup_page()
-                assert self.stack.get_visible_child_name()=='setup'
+                assert self.stack.get_visible_child_name()=='setup' and not self.navigation.get_visible()
                 from unittest.mock import patch
                 with patch.object(cli_trust,"preflight",return_value="review"), patch.object(self,"confirm",return_value=False), patch.object(onboarding,"disable_startup") as disable:
                     self.finish_setup()
@@ -838,7 +831,7 @@ class Window(Gtk.ApplicationWindow):
                 print('Offline selection, online switching and typed city confirmation verified')
                 self.destination.set_text('')
                 self.finish_setup()
-                assert self.stack.get_visible_child_name()=='setup'
+                assert self.stack.get_visible_child_name()=='setup' and not self.navigation.get_visible()
                 assert self.setup_lan.get_active()
                 self.destination.set_text('Toronto')
                 with tempfile.TemporaryDirectory() as folder, \
@@ -921,11 +914,6 @@ class Window(Gtk.ApplicationWindow):
             assert self.network_choice()==('on','auto')
             print('Network defaults, live settings and refresh signals verified')
             assert self.icon.get_icon_name()[0]==APP_ID and self.kill.get_active()
-            if '--expect-compact' not in sys.argv:
-                # Exercise the X11 work area constraint from a low starting point.
-                area=self.get_display().get_monitor_at_window(self.get_window()).get_workarea()
-                self.work_bottom=area.y+area.height
-                self.move(area.x+50,self.work_bottom-self.get_size()[1]-60)
             GLib.timeout_add(300,self.check_layout,app,0)
         except Exception:
             app.quit()
@@ -943,23 +931,23 @@ class Window(Gtk.ApplicationWindow):
                 assert width==self.compact_width, (step,width,self.compact_width)
             if step==0:
                 self.compact_height=height
-                self.settings.set_expanded(True)
+                assert self.navigation.get_visible()
+                assert Gtk.IconTheme.get_default().has_icon(self.navigation.get_image().get_icon_name()[0])
+                assert self.summary.get_mapped()
+                assert self.navigation.get_accessible().get_name()=='Settings'
+                if '--expect-wayland' in sys.argv:
+                    assert self.get_display().__gtype__.name=='GdkWaylandDisplay'
+                self.navigation.clicked()
             elif step==1:
-                assert self.settings.get_expanded()
-                assert self.settings.get_child().get_vadjustment().get_value()==0
-                if '--expect-compact' in sys.argv:
-                    expected='GdkX11Display' if '--expect-xwayland' in sys.argv else 'GdkWaylandDisplay'
-                    assert self.get_display().__gtype__.name==expected
-                    assert not self.summary.get_visible()
-                    assert height==self.compact_height,(height,self.compact_height)
-                    assert self.city.get_mapped() and self.check_button.get_mapped()
-                    self.check_button.grab_focus()
-                    print('Wayland Settings kept the original window size',width,height)
-                else:
-                    assert height>self.compact_height
-                    frame=self.get_window().get_frame_extents()
-                    assert frame.y+frame.height<=self.work_bottom,(frame.y,frame.height,self.work_bottom)
-                self.expanded_height=height
+                assert self.pages.get_visible_child()==self.settings
+                assert self.get_title()=='Settings'
+                assert self.settings.get_vadjustment().get_value()==0
+                assert not self.summary.get_mapped()
+                assert height==self.compact_height,(height,self.compact_height)
+                assert self.city.get_mapped() and self.check_button.get_mapped()
+                assert self.navigation.get_accessible().get_name()=='Back to connection'
+                self.check_button.grab_focus()
+                print('Settings kept the original window size',width,height)
                 from unittest.mock import patch
                 self.city.set_text('Montreal')
                 with patch(__name__+'.worker'):
@@ -970,7 +958,7 @@ class Window(Gtk.ApplicationWindow):
                 assert not self.primary.is_sensitive() and not self.city.is_sensitive()
                 assert self.detail.get_text()=='Toronto → Montreal\nKill switch active'
             elif step==2:
-                assert height==self.expanded_height,(height,self.expanded_height)
+                assert height==self.compact_height,(height,self.compact_height)
                 from unittest.mock import patch
                 with patch.object(self,'save'):
                     self.done('switch',dict(mode='online',city='',requested_location='Montreal',metadata='unconfirmed',guard=True,ip='192.0.2.2'),None)
@@ -982,9 +970,9 @@ class Window(Gtk.ApplicationWindow):
                 assert not self.spinner.props.active and self.city.is_sensitive()
                 assert self.primary.get_label()=='Disconnect' and self.primary.is_sensitive()
             elif step==3:
-                assert height==self.expanded_height
+                assert height==self.compact_height
                 print('Stable switch layout, readable progress and quiet city confirmation verified')
-                self.settings.set_expanded(False)
+                self.navigation.clicked()
             elif step==4:
                 assert self.summary.get_mapped()
                 assert height==self.compact_height, (height,self.compact_height)
@@ -1000,17 +988,25 @@ class Window(Gtk.ApplicationWindow):
                 self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
             elif step==8:
                 assert height==self.compact_height and self.summary.get_mapped()
-                self.settings.set_expanded(True)
+                # Invalid locations should take users directly to the editable field.
+                self.show_state(dict(mode='offline',guard=False))
+                self.city.set_text('')
+                self.primary_clicked()
+                assert self.pages.get_visible_child()==self.settings
+                assert self.get_focus()==self.city
+                assert 'valid VPN location' in self.location_label.get_text()
+                self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+                self.city.set_text('Toronto')
+                assert self.location_label.get_text()=='VPN location'
             elif step==9:
-                assert height==self.expanded_height,(height,self.expanded_height)
-                assert self.settings.get_child().get_vadjustment().get_value()==0
-                if '--expect-compact' in sys.argv:
-                    assert not self.summary.get_mapped() and self.check_button.get_mapped()
-                    assert height==self.compact_height
-                    print('Second Settings opening preserved window size',width,height)
-                self.settings.set_expanded(False)
+                assert height==self.compact_height
+                assert self.settings.get_vadjustment().get_value()==0
+                assert not self.summary.get_mapped() and self.check_button.get_mapped()
+                event=Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+                event.keyval=Gdk.KEY_Escape
+                assert self.back_key(self,event)
             else:
-                assert not self.settings.get_expanded()
+                assert self.summary.get_mapped() and self.get_title()=='AdGuard VPN Manager'
                 assert height==self.compact_height, (height,self.compact_height)
                 assert not self.smoke_actions
                 print('Stable width and compact height after Settings, background refresh and tray reopen',width,height)
@@ -1054,6 +1050,7 @@ class Window(Gtk.ApplicationWindow):
 
     def city_changed(self,*_):
         valid=onboarding.valid_city(self.city.get_text())
+        self.location_label.set_markup('<b>VPN location</b>' if valid else '<b>Enter a valid VPN location</b>')
         self.city.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,None if valid else 'dialog-warning-symbolic')
         if valid and self.info.get('mode')=='offline':
             self.saved_city=self.city.get_text()
@@ -1099,9 +1096,9 @@ class Window(Gtk.ApplicationWindow):
     def primary_clicked(self,*_):
         action=self.action
         if action in ('on','login') and not onboarding.valid_city(self.city.get_text()):
-            self.settings.set_expanded(True)
+            self.show_page(True)
             self.city.grab_focus()
-            self.detail.set_text('Enter a valid server city in Settings.')
+            self.city_changed()
             return
         if action=='install' and not self.confirm('Install AdGuard VPN CLI?',
                 'Download and run AdGuard’s official installer as administrator. The CLI is shared across this computer.',
