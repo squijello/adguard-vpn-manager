@@ -19,7 +19,7 @@ jobs:
       - name: Test Debian package upgrades
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.3.0 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.3.1 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
             echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
@@ -66,15 +66,19 @@ jobs:
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.2.1/$stable_121" -o "$stable_121"
             echo "568e63ec2a482e3b0b4414f109d0382c29dd35314ca63022ccb4e85905167bf5  $stable_121" | sha256sum -c -
             sudo apt-get install -y "./$stable_121"
-            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.3.0",upgrade.installed_version())'
+            stable_130=adguard-vpn-manager_1.3.0_all.deb
+            curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.3.0/$stable_130" -o "$stable_130"
+            echo "bbb528e165e4494f8946ae7e2853d0f0cbf78c460ef0877cef1a509728fc6fd4  $stable_130" | sha256sum -c -
+            sudo apt-get install -y "./$stable_130"
+            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.3.1",upgrade.installed_version())'
           fi
           sudo apt-get install -y weston xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.3.0 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.3.1 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             if sudo grep -q profile-view "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"; then exit 1; fi
             sudo /usr/lib/avm/access revoke
-            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.3.0
-            echo "Upgrade from 1.0.3 through 1.2.1 to 1.3.0 preserved enrollment"
+            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.3.1
+            echo "Upgrade from 1.0.3 through 1.3.0 to 1.3.1 preserved enrollment"
 
           fi
       - name: Verify enrollment and network behaviour
@@ -302,7 +306,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.3.0'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.3.1'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -335,7 +339,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.3.0
+          test "$tag" = v1.3.1
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
@@ -350,6 +354,6 @@ jobs:
           with patch.object(updates.subprocess,'run') as request:
               request.return_value.stdout=open('published.json','rb').read()
               target=updates.latest()
-              assert target=='1.3.0' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.2.0','1.2.1'))
-              print('Stable update offered from 1.0.6, RC5, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.1.5, 1.2.0 and 1.2.1:',target)
+              assert target=='1.3.1' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.2.0','1.2.1','1.3.0'))
+              print('Stable update offered from 1.0.6, RC5, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.1.5, 1.2.0, 1.2.1 and 1.3.0:',target)
           PYTHON
