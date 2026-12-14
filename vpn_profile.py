@@ -31,11 +31,22 @@ def upstream(value):
         raise ValueError('Invalid DNS upstream.')
     if value == 'default':
         return value
-    match = re.fullmatch(r'(tls://)([^/]+)|(https://)([^/]+)/dns-query', value)
-    if match:
-        host = domain(match[2] or match[4], False)
-        return 'tls://' + host if match[1] else 'https://' + host + '/dns-query'
-    addr = ipaddress.ip_address(value)
+    # The device identifier is part of the path. Preserve its case and
+    # never include the supplied endpoint in a validation error.
+    try:
+        if value.startswith('tls://'):
+            return 'tls://' + domain(value[6:], False)
+        if value.startswith('https://'):
+            host, _, path = value[8:].partition('/')
+            host = domain(host, False)
+            if path == 'dns-query' or (host == 'd.adguard-dns.com' and
+                    re.fullmatch(r'dns-query/[A-Za-z0-9][A-Za-z0-9_-]{0,127}', path)):
+                return 'https://' + host + '/' + path
+            raise ValueError
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        raise ValueError('Enter a DNS server IP, tls://hostname, https://hostname/dns-query '
+                         'or the full AdGuard DNS device URL without credentials.') from None
     if addr.is_unspecified or addr.is_multicast or addr.is_loopback or addr.is_link_local:
         raise ValueError('Choose a reachable unicast DNS server.')
     return str(addr)

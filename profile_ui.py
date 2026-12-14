@@ -53,7 +53,7 @@ class Editor(Gtk.Dialog):
         dns.add(self.address)
         self.provider.connect('changed', lambda combo: self.address.set_sensitive(combo.get_active_id() == 'custom'))
         self.provider.set_active_id('system' if before['system'] else 'custom' if custom else before['dns'])
-        dns.add(note('Custom accepts an IP address, tls://hostname or https://hostname/dns-query. Use a trusted resolver.'))
+        dns.add(note('Enter an IP address, tls://hostname or https://hostname/dns-query. For private AdGuard DNS, paste the full DNS-over-HTTPS URL including the device ID. Do not include credentials.'))
         dns.add(note('System DNS may use your router outside the VPN. Other choices let AdGuard change system DNS while connected. Test local and Tailscale names after connecting.'))
 
         sites = page('Website exclusions')

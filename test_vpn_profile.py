@@ -132,3 +132,27 @@ class Routing(unittest.TestCase):
         with patch.object(backend,'run',side_effect=lambda cli,*args,**kw: failed(*args)):
             with self.assertRaisesRegex(RuntimeError,'timed out reading Selective list'):
                 backend.read_profile()
+
+    def test_private_adguard_device(self):
+        prefix = 'https://d.adguard-dns.com/dns-query/'
+        for device in ('deadc0de', 'TestA123', 'type-server-device_1'):
+            with self.subTest(device=device):
+                url = prefix + device
+                self.assertEqual(p.upstream(url), url)
+                self.assertEqual(p.upstream(prefix.replace('d.adguard-dns.com', 'D.ADGUARD-DNS.COM') + device), url)
+                responses = iter(['DNS upstream: '+url+'\nChange system DNS: on',
+                                  'Current exclusion mode is GENERAL',
+                                  'Exclusions for GENERAL mode:', 'Exclusions for SELECTIVE mode:'])
+                self.assertEqual(p.read(lambda *args: next(responses)), dict(BASE, dns=url, system=False))
+
+    def test_device_url_restrictions(self):
+        for value in ('d.adguard-dns.com/dns-query/', 'd.adguard-dns.com/dns-query/../secret',
+                      'other.example/dns-query/secret', 'd.adguard-dns.com.evil.test/dns-query/secret',
+                      'user:secret@d.adguard-dns.com/dns-query/Id', 'd.adguard-dns.com/dns-query/secret?x',
+                      'd.adguard-dns.com/dns-query/secret#frag','d.adguard-dns.com/dns-query/secret%2F',
+                      'd.adguard-dns.com/dns-query/secret/path','d.adguard-dns.com/dns-query/secret\n',
+                      'd.adguard-dns.com/dns-query/'+'x'*129):
+            with self.assertRaises(ValueError) as caught:
+                p.upstream('https://'+value)
+            self.assertNotIn('secret',str(caught.exception))
+            self.assertNotIn('does not appear',str(caught.exception))

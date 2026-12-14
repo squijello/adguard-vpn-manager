@@ -16,7 +16,7 @@ jobs:
           sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
           bash build.sh
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.0~rc3 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.0~rc4 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
             echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
@@ -29,7 +29,7 @@ jobs:
             /usr/bin/python3 -I -c 'import sys,runpy; sys.path.insert(0,"/usr/lib/avm"); print(runpy.run_path("/usr/lib/avm/backend")["rules"]("","off","off"))' > previous.nft
           fi
           sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.0~rc3 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.0~rc4 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             if sudo grep -q profile-view "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"; then exit 1; fi
             sudo /usr/lib/avm/access revoke
@@ -199,6 +199,7 @@ jobs:
           assert start==dict(dns='default',system=True,general=[],selective=[],mode='general'),start
           before=start
           for dns in ['default','94.140.14.14','94.140.14.140','94.140.14.15','1.1.1.1','9.9.9.9',
+                      'https://d.adguard-dns.com/dns-query/TestA123',
                       'https://dns.adguard-dns.com/dns-query','tls://dns.adguard-dns.com','2001:db8::53']:
               after=dict(dns=dns,system=False,general=['*.example.org','example.org'],
                          selective=['example.net'],mode='selective' if before['mode']=='general' else 'general')

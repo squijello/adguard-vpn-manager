@@ -634,6 +634,16 @@ class Window(Gtk.ApplicationWindow):
             editor.remove()
             assert editor.result()['general']==[]
             editor.destroy()
+            endpoint='https://d.adguard-dns.com/dns-query/TestA123'
+            editor=Editor(self,sample)
+            editor.provider.set_active_id('custom')
+            editor.address.set_text(endpoint)
+            saved=editor.result()
+            assert saved==dict(sample,system=False,dns=endpoint)
+            editor.destroy()
+            editor=Editor(self,saved)
+            assert editor.address.get_text()==endpoint and editor.result()==saved
+            editor.destroy()
             editor=Editor(self,dict(sample,system=False,dns='1.1.1.1'))
             editor.provider.set_active_id('system')
             assert editor.result()==sample

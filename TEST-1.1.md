@@ -1,10 +1,10 @@
-# AVM 1.1.0 RC3 live checks
+# AVM 1.1.0 RC4 live checks
 
 Use a local session on a noncritical machine. Leave the laptop on stable until these pass. This is a test package. An intentional disconnect permits direct traffic. Pause private activity and background sync before any disconnect or bypass test. Keep the kill switch enabled for all connections. Do not share home addresses, private domains or account details.
 
 ## Baseline
 
-1. Quit the old tray application, install RC3, reopen AVM. Confirm the existing location, local network and Tailscale choices. Inspect **Settings → DNS and website exclusions**. Choose Passwordless controls → Allow again to opt into background viewing, then restart the interface. Saving still requires administrator approval. Confirm that cancelling approval leaves the tunnel and settings unchanged. Record both lists and the original DNS setting locally.
+1. Quit the old tray application, install RC4, reopen AVM. Confirm the existing location, local network and Tailscale choices. Inspect **Settings → DNS and website exclusions**. Choose Passwordless controls → Allow again to opt into background viewing, then restart the interface. Saving still requires administrator approval. Confirm that cancelling approval leaves the tunnel and settings unchanged. Record both lists and the original DNS setting locally.
 2. Start with System DNS, General and no exclusions on a clean test profile. Do not clear an existing personal list. Connect and check the shield, tunnel, DNS link and a known fully qualified tailnet hostname. Repeat these checks at each step. Use a real known local name if you depend on one.
 
 ```sh
