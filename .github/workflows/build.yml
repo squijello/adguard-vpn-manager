@@ -19,7 +19,7 @@ jobs:
       - name: Test Debian package upgrades
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.5 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.2.0 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
             echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
@@ -54,15 +54,19 @@ jobs:
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.1.4/$stable_114" -o "$stable_114"
             echo "d46770b3b963f00858025eb3c1cabb2945d72443d2aa99c3642018c38d7d7ec7  $stable_114" | sha256sum -c -
             sudo apt-get install -y "./$stable_114"
-            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.1.5",upgrade.installed_version())'
+            stable_115=adguard-vpn-manager_1.1.5_all.deb
+            curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.1.5/$stable_115" -o "$stable_115"
+            echo "d3f6d1d43da3458742a78355ea90bdd4235531de6ddc2bef1cf73ea637402a09  $stable_115" | sha256sum -c -
+            sudo apt-get install -y "./$stable_115"
+            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.2.0",upgrade.installed_version())'
           fi
           sudo apt-get install -y weston xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.5 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.2.0 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             if sudo grep -q profile-view "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"; then exit 1; fi
             sudo /usr/lib/avm/access revoke
-            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.1.5
-            echo "Upgrade from 1.0.3 through 1.1.4 to 1.1.5 preserved enrollment"
+            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.2.0
+            echo "Upgrade from 1.0.3 through 1.1.5 to 1.2.0 preserved enrollment"
 
           fi
       - name: Verify enrollment and network behaviour
@@ -95,11 +99,11 @@ jobs:
         run: |
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
-      - name: Check compact Settings on Wayland
+      - name: Check Settings navigation on Wayland
         run: |
           # Exercise the X11 backend with a Wayland session marker.
-          XDG_SESSION_TYPE=wayland GDK_BACKEND=x11 timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke --expect-compact --expect-xwayland
-          # Include a tall output that previously selected inline expansion.
+          XDG_SESSION_TYPE=wayland GDK_BACKEND=x11 timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
+          # Verify the same navigation at both display heights.
           for height in 800 1440; do
             (
               export XDG_RUNTIME_DIR=$(mktemp -d)
@@ -112,8 +116,8 @@ jobs:
                 sleep 0.1
               done
               test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-              timeout -k 5 45 dbus-run-session -- /usr/bin/avm --smoke --expect-compact
-              GTK_THEME=Adwaita:dark timeout -k 5 45 dbus-run-session -- /usr/bin/avm --login --smoke --expect-compact
+              timeout -k 5 45 dbus-run-session -- /usr/bin/avm --smoke --expect-wayland
+              GTK_THEME=Adwaita:dark timeout -k 5 45 dbus-run-session -- /usr/bin/avm --login --smoke --expect-wayland
             )
           done
       - name: Render dialogs and verify reinstall and removal
@@ -283,7 +287,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.1.5'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.2.0'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -316,7 +320,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.1.5
+          test "$tag" = v1.2.0
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
@@ -331,6 +335,6 @@ jobs:
           with patch.object(updates.subprocess,'run') as request:
               request.return_value.stdout=open('published.json','rb').read()
               target=updates.latest()
-              assert target=='1.1.5' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4'))
-              print('Stable update offered from 1.0.6, RC5, 1.1.0, 1.1.1, 1.1.2, 1.1.3 and 1.1.4:',target)
+              assert target=='1.2.0' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5'))
+              print('Stable update offered from 1.0.6, RC5, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4 and 1.1.5:',target)
           PYTHON
