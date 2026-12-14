@@ -86,8 +86,7 @@ def worker(fn,*args):
 class Window(Gtk.ApplicationWindow):
     def __init__(self,app):
         super().__init__(application=app,title='AdGuard VPN Manager')
-        # Fit the visible page, even after a hidden refresh. Do not combine
-        # content sizing with the expander's relative window resize requests.
+        # Let the visible stack page determine the window size.
         self.set_resizable(False)
         self.set_border_width(20)
         self.set_icon_name(APP_ID)
@@ -130,21 +129,11 @@ class Window(Gtk.ApplicationWindow):
         self.start=Gtk.Switch(active=AUTO.exists())
         self.kill.set_tooltip_text('Block direct internet traffic if the VPN drops. Review exceptions in Settings.')
         self.start.set_tooltip_text('Connect in the tray after you sign in to your desktop.')
-        self.row('Kill switch',self.kill)
-        self.row('Connect at login',self.start)
+        self.row(self.summary,'Kill switch',self.kill)
+        self.row(self.summary,'Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
-        settings=Gtk.Expander(label='Settings')
-        self.settings=settings
-        self.panel.add(settings)
-        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
-        box.set_margin_top(10)
-        self.settings_view=Gtk.ScrolledWindow()
-        self.settings_view.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
-        self.settings_view.set_propagate_natural_height(True)
-        self.settings_view.add(box)
-        settings.add(self.settings_view)
-        settings.connect('notify::expanded',self.fit_settings,box)
+        box=self.build_settings()
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
         self.catalog=[]
         self.loading=False
@@ -178,8 +167,8 @@ class Window(Gtk.ApplicationWindow):
         self.tail.append('off','Off')
         self.tail.set_active_id(self.network[1])
         self.tail.set_tooltip_text('Auto allows the running Tailscale service and its network. Off removes those exceptions without stopping Tailscale.')
-        self.row('Allow local network',self.lan,box)
-        self.row('Tailscale',self.tail,box)
+        self.row(box,'Allow local network',self.lan)
+        self.row(box,'Tailscale',self.tail)
         self.lan_signal=self.lan.connect('notify::active',self.change_network)
         self.tail_signal=self.tail.connect('changed',self.change_network)
         box.add(Gtk.Separator())
@@ -248,48 +237,55 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
-    def fit_settings(self,settings,_,box):
-        view=self.settings_view
+    def build_settings(self):
+        # XWayland exposes an X11 display but the compositor owns placement.
+        inline=(self.get_display().__gtype__.name=='GdkX11Display'
+                and os.environ.get('XDG_SESSION_TYPE','').lower()!='wayland'
+                and not os.environ.get('WAYLAND_DISPLAY'))
+        self.settings=Gtk.Expander(label='Settings')
+        self.panel.add(self.settings)
+        view=Gtk.ScrolledWindow()
+        view.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        self.settings.add(view)
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                    spacing=8 if inline else 4,
+                    margin_top=10 if inline else 4)
+        view.add(box)
+        self.settings.connect('notify::expanded',self.fit_settings,box,inline)
+        return box
+
+    def fit_settings(self,settings,_,box,inline):
         if not settings.get_expanded():
             self.summary.show()
-            view.set_size_request(-1,-1)
-            box.set_spacing(8)
-            box.set_margin_top(10)
             return
         window=self.get_window()
         if not window:
             return
-        display=self.get_display()
+        view=settings.get_child()
         view.get_vadjustment().set_value(0)
-        # XWayland also exposes a GdkX11Display. Only move a window on a
-        # standalone X11 desktop. Output height cannot tell us where the
-        # Wayland compositor placed this window or its desktop panels.
-        x11=(display.__gtype__.name=='GdkX11Display'
-             and os.environ.get('XDG_SESSION_TYPE','').lower()!='wayland'
-             and not os.environ.get('WAYLAND_DISPLAY'))
-        monitor=display.get_monitor_at_window(window) if x11 else None
+        monitor=self.get_display().get_monitor_at_window(window) if inline else None
+        view.set_propagate_natural_height(monitor is not None)
         if monitor:
-            area=monitor.get_workarea()
-            frame=window.get_frame_extents()
-            growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
-            margin=8
-            room=area.height-frame.height-2*margin
-            bottom=area.y+area.height-margin
-            y=max(area.y+margin,bottom-growth-frame.height)
-            if frame.y>y:
-                x,current_y=self.get_position()
-                self.move(x,current_y-(frame.y-y))
-            view.set_max_content_height(max(1,room))
+            self.fit_inline_settings(view,box,monitor.get_workarea())
             return
 
-        # Reuse the summary's exact allocation. The Settings header stays
-        # visible so the user can return even after scrolling to the end.
+        # Replace the summary without changing the window height. Keep the
+        # expander header outside the scrollable area so it remains reachable.
         room=self.summary.get_allocated_height()+self.panel.get_spacing()
         self.summary.hide()
-        box.set_spacing(4)
-        box.set_margin_top(4)
-        view.set_max_content_height(room)
         view.set_size_request(-1,room)
+
+    def fit_inline_settings(self,view,box,area):
+        frame=self.get_window().get_frame_extents()
+        growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
+        margin=8
+        room=area.height-frame.height-2*margin
+        view.set_size_request(-1,-1)
+        view.set_max_content_height(max(1,room))
+        y=area.y+margin+max(0,room-growth)
+        if frame.y>y:
+            x,current_y=self.get_position()
+            self.move(x,current_y-(frame.y-y))
 
     def update_check_button(self):
         mode=self.info.get('mode')
@@ -925,10 +921,11 @@ class Window(Gtk.ApplicationWindow):
             assert self.network_choice()==('on','auto')
             print('Network defaults, live settings and refresh signals verified')
             assert self.icon.get_icon_name()[0]==APP_ID and self.kill.get_active()
-            # Start low enough that expanding in place would cross the work area.
-            area=self.get_display().get_monitor_at_window(self.get_window()).get_workarea()
-            self.work_bottom=area.y+area.height
-            self.move(area.x+50,self.work_bottom-self.get_size()[1]-60)
+            if '--expect-compact' not in sys.argv:
+                # Exercise the X11 work area constraint from a low starting point.
+                area=self.get_display().get_monitor_at_window(self.get_window()).get_workarea()
+                self.work_bottom=area.y+area.height
+                self.move(area.x+50,self.work_bottom-self.get_size()[1]-60)
             GLib.timeout_add(300,self.check_layout,app,0)
         except Exception:
             app.quit()
@@ -949,6 +946,7 @@ class Window(Gtk.ApplicationWindow):
                 self.settings.set_expanded(True)
             elif step==1:
                 assert self.settings.get_expanded()
+                assert self.settings.get_child().get_vadjustment().get_value()==0
                 if '--expect-compact' in sys.argv:
                     expected='GdkX11Display' if '--expect-xwayland' in sys.argv else 'GdkWaylandDisplay'
                     assert self.get_display().__gtype__.name==expected
@@ -959,8 +957,8 @@ class Window(Gtk.ApplicationWindow):
                     print('Wayland Settings kept the original window size',width,height)
                 else:
                     assert height>self.compact_height
-                frame=self.get_window().get_frame_extents()
-                assert frame.y+frame.height<=self.work_bottom,(frame.y,frame.height,self.work_bottom)
+                    frame=self.get_window().get_frame_extents()
+                    assert frame.y+frame.height<=self.work_bottom,(frame.y,frame.height,self.work_bottom)
                 self.expanded_height=height
                 from unittest.mock import patch
                 self.city.set_text('Montreal')
@@ -1005,6 +1003,7 @@ class Window(Gtk.ApplicationWindow):
                 self.settings.set_expanded(True)
             elif step==9:
                 assert height==self.expanded_height,(height,self.expanded_height)
+                assert self.settings.get_child().get_vadjustment().get_value()==0
                 if '--expect-compact' in sys.argv:
                     assert not self.summary.get_mapped() and self.check_button.get_mapped()
                     assert height==self.compact_height
@@ -1046,11 +1045,12 @@ class Window(Gtk.ApplicationWindow):
         app.quit()
         return False
 
-    def row(self,label,switch,parent=None):
+    @staticmethod
+    def row(parent,label,control):
         row=Gtk.Box()
         row.pack_start(Gtk.Label(label=label,xalign=0),True,True,0)
-        row.add(switch)
-        (parent if parent is not None else self.summary).add(row)
+        row.add(control)
+        parent.add(row)
 
     def city_changed(self,*_):
         valid=onboarding.valid_city(self.city.get_text())
