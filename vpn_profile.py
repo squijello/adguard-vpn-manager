@@ -1,0 +1,135 @@
+"""Strict adapter for the manager-owned CLI profile. No shell or network I/O."""
+import ipaddress
+import json
+import re
+
+MODES = ('general', 'selective')
+PRESETS = {
+    'default': 'AdGuard VPN default',
+    '94.140.14.14': 'AdGuard DNS',
+    '94.140.14.140': 'AdGuard DNS (non-filtering)',
+    '94.140.14.15': 'AdGuard DNS (family)',
+    '1.1.1.1': 'Cloudflare',
+    '9.9.9.9': 'Quad9',
+}
+LIMIT = 262144
+
+
+def domain(value, wildcard=True):
+    if not isinstance(value, str) or not value.isascii() or len(value) > 253:
+        raise ValueError('Use an ASCII domain or its punycode spelling.')
+    host = value.lower()
+    labels = (host.removeprefix('*.') if wildcard else host).split('.')
+    if (len(labels) < 2 or labels[-1].isdigit() or
+            any(not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', s) for s in labels)):
+        raise ValueError('Enter a domain such as example.org or *.example.org without a URL or port.')
+    return host
+
+
+def upstream(value):
+    if not isinstance(value, str) or not value.isascii() or '%' in value:
+        raise ValueError('Invalid DNS upstream.')
+    if value == 'default':
+        return value
+    match = re.fullmatch(r'(tls://)([^/]+)|(https://)([^/]+)/dns-query', value)
+    if match:
+        host = domain(match[2] or match[4], False)
+        return 'tls://' + host if match[1] else 'https://' + host + '/dns-query'
+    addr = ipaddress.ip_address(value)
+    if addr.is_unspecified or addr.is_multicast or addr.is_loopback or addr.is_link_local:
+        raise ValueError('Choose a reachable unicast DNS server.')
+    return str(addr)
+
+
+def validate(data):
+    if (not isinstance(data, dict) or set(data) != {'dns', 'system', 'mode', *MODES}
+            or data['mode'] not in MODES or type(data['system']) is not bool):
+        raise ValueError('Invalid VPN profile.')
+    result = dict(data, dns=upstream(data['dns']))
+    for mode in MODES:
+        values = data[mode]
+        if not isinstance(values, list) or len(values) > 200:
+            raise ValueError('Each list supports up to 200 domains.')
+        result[mode] = sorted(set(map(domain, values)))
+        if len(result[mode]) != len(values):
+            raise ValueError('Duplicate domain.')
+    return result
+
+
+def read(cli):
+    def lines(*args):
+        output = re.sub(r'\x1b\[[0-9;]*m', '', cli(*args))
+        return output.split('\n\n> AdGuard VPN v', 1)[0].strip().splitlines()
+
+    config = lines('config', 'show')
+    def field(name):
+        value, = [s.strip().split(':', 1)[1].strip() for s in config if s.strip().startswith(name + ':')]
+        return value
+
+    dns = field('DNS upstream')
+    if dns == 'Default (provided by AdGuard VPN)':
+        dns = 'default'
+    flag = field('Change system DNS')
+    if flag not in ('on', 'off', 'not set'):
+        raise ValueError('Unknown DNS switch.')
+    current, = lines('site-exclusions', 'mode')
+    mode = current.removeprefix('Current exclusion mode is ').lower()
+    if current != 'Current exclusion mode is ' + mode.upper():
+        raise ValueError('Unknown site mode.')
+    result = dict(dns=dns, system=flag != 'on', mode=mode)
+    for key in MODES:
+        header, *items = lines('site-exclusions', 'show', '--for-mode', key)
+        if header != 'Exclusions for ' + key.upper() + ' mode:':
+            raise ValueError('Unexpected exclusion list.')
+        result[key] = items
+    return validate(result)
+
+
+def write(cli, old, new):
+    if old['dns'] != new['dns']:
+        cli('config', 'set-dns', new['dns'])
+    if old['system'] != new['system']:
+        cli('config', 'set-change-system-dns', 'off' if new['system'] else 'on')
+    for mode in MODES:
+        before, after = set(old[mode]), set(new[mode])
+        for action, items in [('remove', before - after), ('add', after - before)]:
+            if items:
+                cli('site-exclusions', action, '--for-mode', mode, *sorted(items))
+    if old['mode'] != new['mode']:
+        cli('site-exclusions', 'mode', new['mode'])
+    if read(cli) != new:
+        raise RuntimeError('CLI did not retain settings.')
+
+
+def expected(root):
+    try:
+        return validate(json.loads((root / 'routing.json').read_text()))
+    except FileNotFoundError:
+        return None
+
+
+def save(root, cli, previous, requested):
+    old, new = validate(previous), validate(requested)
+    if new['mode'] == 'selective' and not new['selective']:
+        raise ValueError('Add a site before using Selective mode.')
+    if read(cli) != old:
+        raise RuntimeError('Profile changed. Reopen settings.')
+    def commit(value):
+        temp = root / 'routing.tmp'
+        temp.write_text(json.dumps(value))
+        temp.replace(root / 'routing.json')
+
+    # Journal the known state before the first mutation. Interrupted writes
+    # cannot pass the next connection check with a partially edited list.
+    if expected(root) is None:
+        commit(old)
+    try:
+        write(cli, old, new)
+        commit(new)
+    except Exception:
+        try:
+            write(cli, read(cli), old)
+        except Exception:
+            raise RuntimeError('Rollback unverified. Check both lists and DNS before reconnecting.') from None
+        raise RuntimeError('Save failed. Previous CLI settings restored.') from None
+    return new

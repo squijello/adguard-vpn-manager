@@ -22,6 +22,7 @@ ROOT = Path('/var/lib/avm')
 if __name__ == '__main__':
     sys.path.insert(0, '/usr/lib/avm')
 import locations
+import vpn_profile
 from cli_trust import CLI, trusted_path, check_cli, secure_cli
 TABLE = 'inet avm_guard'
 UNIT = 'avm-tunnel.service'
@@ -473,7 +474,7 @@ def snapshot(cache=None):
         return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
     if active and not Path('/sys/class/net/tun0').exists():
         return dict(mode='error', guard=True, error='Tunnel unavailable. Direct internet is blocked.')
-    return dict(inspect(cache), guard=active, **network)
+    return routing_status(dict(inspect(cache), guard=active, **network))
 
 
 def public_ip():
@@ -481,12 +482,49 @@ def public_ip():
     return str(ipaddress.IPv4Address(result))
 
 
+def profile_cli(*args):
+    try:
+        return run(CLI, *args, data='', timeout=10)
+    except Exception:
+        raise RuntimeError('Could not access AdGuard profile.') from None
+
+
+def edit_profile(action, request):
+    if action == 'profile-read':
+        return vpn_profile.read(profile_cli)
+    tables = run('nft', 'list', 'tables').splitlines()
+    if (has_guard_table(tables) or 'table inet adguard_killswitch' in tables
+            or Path('/sys/class/net/tun0').exists()
+            or run('systemctl', 'show', '-p', 'ActiveState', '--value', UNIT) not in ('inactive', 'failed')
+            or cli_status()['mode'] not in ('offline', 'login')):
+        raise RuntimeError('Disconnect before saving settings.')
+    return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'])
+
+
+def routing_status(info):
+    saved = vpn_profile.expected(ROOT)
+    if saved:
+        info['dns_policy'] = 'system' if saved['system'] else 'vpn'
+        if saved['mode'] == 'selective' or saved['general']:
+            info['site_mode'] = saved['mode']
+    return info
+
+
+def verify_profile():
+    saved = vpn_profile.expected(ROOT)
+    if saved and vpn_profile.read(profile_cli) != saved:
+        raise RuntimeError('DNS or sites changed. Review and save settings before connecting.')
+    return saved
+
+
 def configure_profile():
     """Apply only documented options in the manager-owned profile."""
+    saved = verify_profile()
+    change_dns = 'on' if saved and not saved['system'] else 'off'
     settings = (
         ('Mode', 'tun', 'set-mode', 'TUN'),
         ('Tunnel routing mode', 'auto', 'set-tun-routing-mode', 'AUTO'),
-        ('Change system DNS', 'off', 'set-change-system-dns', 'off'),
+        ('Change system DNS', change_dns, 'set-change-system-dns', change_dns),
         ('Crash reporting', 'off', 'set-crash-reporting', 'off'),
         ('Send anonymized usage data', 'off', 'set-telemetry', 'off'),
         ('Update channel', 'release', 'set-update-channel', 'release'),
@@ -544,6 +582,7 @@ def switch_location(city,kill,lan,ts):
     tables=run('nft','list','tables').splitlines()
     if 'table inet adguard_killswitch' in tables:
         raise RuntimeError('Legacy VPN firewall detected. No change was made.')
+    verify_profile()
     temporary=not has_guard_table(tables)
     if temporary:
         guard(True,lan,ts)
@@ -610,6 +649,17 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
     os.chdir(ROOT)
+    if action in ('profile-read', 'profile-save'):
+        request = None
+        if action == 'profile-save':
+            raw = sys.stdin.buffer.read(vpn_profile.LIMIT + 1)
+            if len(raw) > vpn_profile.LIMIT:
+                raise ValueError('Profile too large.')
+            request = json.loads(raw)
+        with open('lock','a') as lock, open('command.lock','a') as command:
+            with foreground(lock, command):
+                print(json.dumps(edit_profile(action, request)))
+        return
     if action=='locations':
         print(json.dumps(location_list()))
         return
@@ -827,7 +877,7 @@ def perform(action, city, switch, lan='on', ts='auto'):
     if info is None:
         info=inspect()
     info['guard']=guarded(network=info)
-    print(json.dumps(info),flush=True)
+    print(json.dumps(routing_status(info)),flush=True)
 
 
 if __name__=='__main__':

@@ -30,7 +30,9 @@ def terminal_status(args):
                 print('Connected city: unconfirmed')
                 if info.get('requested_location'):
                     print('Requested location:',info['requested_location'])
-            print('Tunnel IPv4:',info['ip'])
+            if info.get('site_mode'):
+                print('Website routing:', info['site_mode'])
+            print('Observed IPv4:' if info.get('site_mode') else 'Tunnel IPv4:',info['ip'])
         if info.get('error'):
             print(info['error'])
         print('Kill switch:',{True:'on',False:'off'}.get(info.get('guard'),'unknown'))
@@ -171,6 +173,10 @@ class Window(Gtk.ApplicationWindow):
         self.lan_signal=self.lan.connect('notify::active',self.change_network)
         self.tail_signal=self.tail.connect('changed',self.change_network)
         box.add(Gtk.Separator())
+        import profile_ui
+        self.profile_button=Gtk.Button(label='DNS and website exclusions…')
+        self.profile_button.connect('clicked',lambda *_: profile_ui.open_editor(self,helper,worker))
+        box.add(self.profile_button)
         self.logout=Gtk.Button(label='Sign out')
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
         access=Gtk.Button(label='Passwordless controls…')
@@ -603,6 +609,20 @@ class Window(Gtk.ApplicationWindow):
 
     def smoke(self,app):
         try:
+            from profile_ui import Editor
+            sample=dict(dns='default',system=True,mode='general',general=[],selective=[])
+            editor=Editor(self,sample)
+            editor.show_all()
+            assert editor.result()==sample
+            editor.entry.set_text('*.Example.org')
+            editor.add_site()
+            editor.mode.set_active_id('selective')
+            editor.entry.set_text('example.net')
+            editor.add_site()
+            editor.provider.set_active_id('9.9.9.9')
+            assert editor.result()==dict(dns='9.9.9.9',system=False,mode='selective',
+                                         general=['*.example.org'],selective=['example.net'])
+            editor.destroy()
             theme=Gtk.IconTheme.get_default()
             assert self.network_choice()==('on','auto')
             assert helper('network','Toronto','on','off','auto')[1]=='/usr/lib/avm/control'
@@ -1057,6 +1077,8 @@ class Window(Gtk.ApplicationWindow):
         if mode=='checking':
             detail='Verifying internet access through the VPN…'
         elif online:
+            if info.get('site_mode'):
+                title='Selective VPN' if info['site_mode']=='selective' else 'Site bypass active'
             city=display_location(info)
             protection='Kill switch active' if guard else 'Kill switch off'
             detail=' · '.join(filter(None,(city,protection)))
@@ -1079,7 +1101,7 @@ class Window(Gtk.ApplicationWindow):
         self.detail.set_tooltip_text('Requested location. Waiting for AdGuard to confirm.'
             if online and not info.get('city') and info.get('requested_location') else None)
         self.detail.set_text(detail)
-        if online and guard:
+        if online and guard and not info.get('site_mode'):
             status_icon=APP_ID
         elif online or guard or mode in ('error','external'):
             status_icon=APP_ID+'-alert'
