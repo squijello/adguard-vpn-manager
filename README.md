@@ -65,7 +65,7 @@ On this branch, open **Settings → DNS and website exclusions**. Saving require
 
 System DNS leaves the system resolver in place. Other choices delegate DNS changes to AdGuard while connected. The displayed selection records configuration. Check the actual resolver, local names and Tailscale separately. Custom DNS accepts an IP, tls://hostname or https://hostname/dns-query without credentials. Private AdGuard DNS users can paste the full https://d.adguard-dns.com/dns-query/DEVICE_ID URL. Treat this URL as private. It is visible to enrolled viewers and may appear in the local CLI process arguments during a change.
 
-General lets listed sites bypass the VPN. Selective sends only listed sites through it and may expose most traffic. These are separate lists of up to 200 domains each. Use separate entries for example.org and *.example.org. Website routing does not change DNS filtering. AVM leaves its firewall rules intact. The VPN service itself has direct network access. The amber shield flags configured site bypasses even with the firewall on. An observed IP only describes the verification request.
+General lets listed sites bypass the VPN. Selective sends only listed sites through it and may expose most traffic. These are separate lists of up to 200 domains each. Use separate entries for example.org and *.example.org. Website routing does not change DNS filtering. AVM leaves its firewall rules intact. The VPN service itself has direct network access. With the kill switch active, a blue split arrow indicates General exclusions. Selective mode and an inactive kill switch both show an amber warning. An observed IP only describes the verification request.
 
 ## Network policy
 

@@ -707,7 +707,7 @@ class Window(Gtk.ApplicationWindow):
             desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
             assert desktop and desktop.get_name()=='AdGuard VPN Manager'
             assert desktop.get_string('Icon')==self.get_icon_name()==APP_ID
-            for suffix in ('','-offline','-alert','-switching'):
+            for suffix in ('','-offline','-alert','-switching','-bypass'):
                 assert theme.load_icon(APP_ID+suffix,22,0)
             print('Launcher, icon names, tray assets and non-selectable status verified')
             if not self.auto:
@@ -855,6 +855,13 @@ class Window(Gtk.ApplicationWindow):
             self.show_state(dict(mode='online',guard=False,city='Toronto',update='1.8.3'))
             assert not self.update.get_sensitive() and not self.kill.get_active()
             assert self.icon.get_icon_name()[0]==APP_ID+'-alert'
+            for routing,protected,suffix in [('general',True,'-bypass'),('general',False,'-alert'),
+                                              ('general',None,'-alert'),('selective',True,'-alert'),
+                                              ('selective',False,'-alert')]:
+                self.show_state(dict(mode='online',city='Toronto',guard=protected,site_mode=routing))
+                assert self.tray.get_icon()==self.icon.get_icon_name()[0]==APP_ID+suffix
+                assert self.title_label.get_text()==('Site bypass active' if routing=='general' else 'Selective VPN')
+            print('General bypass, Selective mode and kill switch indicator priority verified')
             self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
             assert self.detail.get_text()=='Kill switch active\n192.0.2.1' and self.action=='off'
             assert self.tray.get_icon()==APP_ID
@@ -1147,7 +1154,9 @@ class Window(Gtk.ApplicationWindow):
         self.detail.set_tooltip_text('Requested location. Waiting for AdGuard to confirm.'
             if online and not info.get('city') and info.get('requested_location') else None)
         self.detail.set_text(detail)
-        if online and guard and not info.get('site_mode'):
+        if online and guard is True and info.get('site_mode')=='general':
+            status_icon=APP_ID+'-bypass'
+        elif online and guard and not info.get('site_mode'):
             status_icon=APP_ID
         elif online or guard or mode in ('error','external'):
             status_icon=APP_ID+'-alert'

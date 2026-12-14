@@ -33,7 +33,7 @@ curl -q -4 --noproxy '*' -fsS --max-time 12 https://api.ipify.org
 echo
 ```
 
-1. General mode, add only icanhazip.com. Save and reconnect. The first endpoint should see the direct IP, the second should see the VPN IP. Confirm the warning indicator. A blocked request or both endpoints using the same path is a failed or inconclusive check. Do not disable the firewall to make a test pass.
+1. General mode, add only icanhazip.com. Save and reconnect. The first endpoint should see the direct IP, the second should see the VPN IP. Confirm a blue split-arrow shield in the window and tray with the kill switch active. A blocked request or both endpoints using the same path is a failed or inconclusive check. Do not disable the firewall to make a test pass.
 2. Remove the domain, save and reconnect. Both should use the VPN again. Test wildcard and apex entries separately with a controlled domain and subdomain. Check duplicate rejection, search, removal, cancel and clear confirmation.
 3. Only on a disposable session, test Selective with api.ipify.org listed. This is also the manager's verification endpoint. Expect it to use the VPN while icanhazip.com uses direct internet. Test an unlisted control and confirm the warning. This mode may expose most traffic. Avoid sensitive work. Website rules control VPN routing and cannot override DNS filtering.
 4. Restore General, the original lists and original DNS before returning to normal use or downgrading. Reconnect and verify again. Do not assume a package downgrade resets the separate CLI profile.
