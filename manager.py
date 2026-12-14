@@ -260,12 +260,18 @@ class Window(Gtk.ApplicationWindow):
         if not window:
             return
         display=self.get_display()
-        monitor=display.get_monitor_at_window(window)
-        area=monitor.get_workarea() if monitor else None
-        frame=window.get_frame_extents()
-        growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
         view.get_vadjustment().set_value(0)
-        if area and display.__gtype__.name=='GdkX11Display':
+        # XWayland also exposes a GdkX11Display. Only move a window on a
+        # standalone X11 desktop. Output height cannot tell us where the
+        # Wayland compositor placed this window or its desktop panels.
+        x11=(display.__gtype__.name=='GdkX11Display'
+             and os.environ.get('XDG_SESSION_TYPE','').lower()!='wayland'
+             and not os.environ.get('WAYLAND_DISPLAY'))
+        monitor=display.get_monitor_at_window(window) if x11 else None
+        if monitor:
+            area=monitor.get_workarea()
+            frame=window.get_frame_extents()
+            growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
             margin=8
             room=area.height-frame.height-2*margin
             bottom=area.y+area.height-margin
@@ -274,12 +280,6 @@ class Window(Gtk.ApplicationWindow):
                 x,current_y=self.get_position()
                 self.move(x,current_y-(frame.y-y))
             view.set_max_content_height(max(1,room))
-            return
-
-        # Wayland can report the full output, including desktop panels. Keep
-        # the inline layout only when a centered window has ample clearance.
-        if area and area.height>=frame.height+2*(growth+96):
-            view.set_max_content_height(growth)
             return
 
         # Reuse the summary's exact allocation. The Settings header stays
@@ -950,7 +950,8 @@ class Window(Gtk.ApplicationWindow):
             elif step==1:
                 assert self.settings.get_expanded()
                 if '--expect-compact' in sys.argv:
-                    assert self.get_display().__gtype__.name=='GdkWaylandDisplay'
+                    expected='GdkX11Display' if '--expect-xwayland' in sys.argv else 'GdkWaylandDisplay'
+                    assert self.get_display().__gtype__.name==expected
                     assert not self.summary.get_visible()
                     assert height==self.compact_height,(height,self.compact_height)
                     assert self.city.get_mapped() and self.check_button.get_mapped()
@@ -999,6 +1000,16 @@ class Window(Gtk.ApplicationWindow):
                 app.activate()
             elif step==7:
                 self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+            elif step==8:
+                assert height==self.compact_height and self.summary.get_mapped()
+                self.settings.set_expanded(True)
+            elif step==9:
+                assert height==self.expanded_height,(height,self.expanded_height)
+                if '--expect-compact' in sys.argv:
+                    assert not self.summary.get_mapped() and self.check_button.get_mapped()
+                    assert height==self.compact_height
+                    print('Second Settings opening preserved window size',width,height)
+                self.settings.set_expanded(False)
             else:
                 assert not self.settings.get_expanded()
                 assert height==self.compact_height, (height,self.compact_height)
