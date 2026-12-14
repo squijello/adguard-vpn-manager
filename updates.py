@@ -110,4 +110,35 @@ def release_notes(target):
     notes = data.get('body') or ''
     if not isinstance(notes,str):
         raise ValueError('Invalid notes')
-    return notes.split('## Installation')[0].strip()[:650]
+    return format_notes(notes)
+
+
+def format_notes(notes):
+    """Present the release summary as plain paragraphs and hanging bullets."""
+    blocks = []
+    size = 0
+    for raw in notes.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(('```', '~~~')):
+            break
+        heading = re.match(r'^#{1,6}\s+(.+)', line)
+        if heading:
+            line = heading[1].strip()
+            if re.match(r'(?i)^(install(?:ation)?|upgrade|scope and limitations|security notes)\b', line):
+                break
+            if re.match(r'(?i)^(?:adguard )?vpn manager\s+v?[0-9]', line):
+                continue
+        line = re.sub(r'^[-*+]\s+', '• ', line)
+        line = re.sub(r'\[([^\]\n]{1,256})\]\([^)]{1,2048}\)', r'\1', line)
+        line = line.replace('**', '').replace('__', '').replace('`', '').replace('\x00','').strip()
+        if not line or line in ('---','***'):
+            continue
+        # Keep complete entries and bound widget count for remote content.
+        if len(blocks) >= 32 or size + len(line) > 6000:
+            blocks.append('More details are available in the full release notes.')
+            break
+        blocks.append(line)
+        size += len(line)
+    return '\n\n'.join(blocks)

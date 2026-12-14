@@ -53,6 +53,7 @@ import cli_trust
 gi.require_version('Gtk','3.0')
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
+import dialogs
 
 def helper(action, *args):
     if action == 'profile-read':
@@ -214,7 +215,7 @@ class Window(Gtk.ApplicationWindow):
         self.panel.add(self.offer)
         self.tray=Tray.Indicator.new(APP_ID,APP_ID+'-offline',Tray.IndicatorCategory.SYSTEM_SERVICES)
         menu=Gtk.Menu()
-        for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit interface',app.quit)]:
+        for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit Interface',app.quit)]:
             item=Gtk.MenuItem(label=label)
             item.connect('activate',lambda _,fn=callback:fn())
             menu.append(item)
@@ -312,9 +313,7 @@ class Window(Gtk.ApplicationWindow):
         GLib.idle_add(self.review_upgrade,target,notes)
 
     def review_upgrade(self,target,notes):
-        detail=(notes+'\n\nThe manager will download the package and a temporary GitHub signature verifier. '
-                'Administrator approval is required. Only the interface will restart.')
-        if not self.confirm(f'Update VPN Manager to {target}?',detail,'Update'):
+        if not self.confirm('Update AdGuard VPN Manager',notes,'Update',target=target):
             self.end_upgrade()
             return
         self.offer.set_label('Downloading and verifying…')
@@ -362,11 +361,7 @@ class Window(Gtk.ApplicationWindow):
         self.quit_item.set_sensitive(True)
         self.release_result(self.available)
         if error:
-            dialog=Gtk.MessageDialog(transient_for=self,modal=True,buttons=Gtk.ButtonsType.CLOSE,
-                                     text='VPN Manager update')
-            dialog.format_secondary_text(error)
-            dialog.run()
-            dialog.destroy()
+            dialogs.run(dialogs.message(self,'VPN Manager update',error))
 
     def picker(self,entry):
         row=Gtk.Box(spacing=6)
@@ -1008,18 +1003,7 @@ class Window(Gtk.ApplicationWindow):
         PREFS.write_text(json.dumps(dict(city=city,guard=self.prefer_guard,lan=self.network[0],tailscale=self.network[1])))
 
     def manage_access(self,*_):
-        dialog=Gtk.MessageDialog(transient_for=self,modal=True,text='Passwordless VPN controls')
-        dialog.format_secondary_text(
-            'Allow programs running as your active local account to monitor, connect, '
-            'disconnect and change the kill switch for this computer. This includes '
-            'turning protection off and viewing DNS and website lists. Saving DNS or '
-            'website changes, installation, updates and account actions still '
-            'require administrator authorization. Restart AdGuard VPN Manager after a change.')
-        dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
-        dialog.add_button('Revoke',1)
-        dialog.add_button('Allow',2)
-        response=dialog.run()
-        dialog.destroy()
+        response=dialogs.run(dialogs.permissions(self))
         if response in (1,2):
             self.execute('allow' if response==2 else 'revoke')
 
@@ -1030,19 +1014,10 @@ class Window(Gtk.ApplicationWindow):
         else:
             AUTO.unlink(missing_ok=True)
 
-    def confirm(self,title,detail,button):
-        dialog=Gtk.MessageDialog(transient_for=self,modal=True,text=title)
-        dialog.format_secondary_text(detail)
-        for child in dialog.get_message_area().get_children():
-            if isinstance(child,Gtk.Label):
-                child.set_max_width_chars(42)
-                child.set_line_wrap(True)
-        dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
-        dialog.add_button(button,Gtk.ResponseType.OK)
-        dialog.set_default_response(Gtk.ResponseType.CANCEL)
-        response=dialog.run()
-        dialog.destroy()
-        return response==Gtk.ResponseType.OK
+    def confirm(self,title,detail,button,*,target=None):
+        dialog=(dialogs.update(self,VERSION,target,detail) if target else
+                dialogs.message(self,title,detail,action=button))
+        return dialogs.run(dialog)==Gtk.ResponseType.OK
 
     def primary_clicked(self,*_):
         action=self.action
@@ -1261,12 +1236,10 @@ class Window(Gtk.ApplicationWindow):
             self.present()
         if action in ('allow','revoke'):
             self.profiles.reset()
-            self.detail.set_text(error or 'Permission saved. Quit from the tray and reopen AdGuard VPN Manager.')
-            dialog=Gtk.MessageDialog(transient_for=self,modal=True,
-                buttons=Gtk.ButtonsType.CLOSE,text='Permission change failed' if error else 'Permission saved')
-            dialog.format_secondary_text(error or 'Quit from the tray and reopen AdGuard VPN Manager to test the new setting.')
-            dialog.run()
-            dialog.destroy()
+            self.detail.set_text(error or 'Permission saved. Restart the interface to apply it.')
+            dialogs.run(dialogs.message(self,'Permission change failed' if error else 'Permission saved',
+                error or 'Choose Quit Interface from the tray, then reopen AdGuard VPN Manager.',
+                error=bool(error)))
             return
         if action=='network':
             if not error:
@@ -1287,11 +1260,7 @@ class Window(Gtk.ApplicationWindow):
                 self.show_state(self.info)
             else:
                 self.show_state(dict(mode='error',error='Check firewall status before browsing.'))
-            dialog=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.ERROR,
-                                     buttons=Gtk.ButtonsType.CLOSE,text='VPN operation failed')
-            dialog.format_secondary_text(error)
-            dialog.run()
-            dialog.destroy()
+            dialogs.run(dialogs.message(self,'VPN operation failed',error,error=True))
         else:
             self.show_state(info)
             if action in ('off','login'):

@@ -7,19 +7,12 @@ import subprocess as sp
 
 from gi.repository import Gtk, GLib
 import vpn_profile as profile
+import dialogs
 
 
-def note(text):
-    return Gtk.Label(label=text, wrap=True, max_width_chars=52, xalign=0)
-
-
-def confirm(parent, text):
-    dialog = Gtk.MessageDialog(transient_for=parent, modal=True, text=text,
-                               message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.OK_CANCEL)
-    dialog.set_default_response(Gtk.ResponseType.CANCEL)
-    result = dialog.run()
-    dialog.destroy()
-    return result == Gtk.ResponseType.OK
+def confirm(parent, title, text, action):
+    return dialogs.run(dialogs.message(parent, title, text, action=action, warning=True,
+                                       destructive=True)) == Gtk.ResponseType.OK
 
 
 class Editor(Gtk.Dialog):
@@ -27,8 +20,11 @@ class Editor(Gtk.Dialog):
         super().__init__(title='DNS and website exclusions', transient_for=parent, modal=True)
         self.before = before
         self.lists = {key: set(before[key]) for key in profile.MODES}
+        self.set_default_size(485, -1)
         self.add_button('Cancel', Gtk.ResponseType.CANCEL)
         self.save = self.add_button('Save', Gtk.ResponseType.OK)
+        self.save.get_style_context().add_class('suggested-action')
+        self.set_default_response(Gtk.ResponseType.CANCEL)
         box = self.get_content_area()
         box.set_border_width(14)
         box.set_spacing(10)
@@ -40,6 +36,7 @@ class Editor(Gtk.Dialog):
             return child
 
         dns = page('DNS')
+        dns.add(dialogs.label('DNS provider', heading=True))
         self.provider = Gtk.ComboBoxText()
         self.provider.append('system', 'System DNS')
         for key, name in profile.PRESETS.items():
@@ -50,18 +47,28 @@ class Editor(Gtk.Dialog):
         self.address = Gtk.Entry(placeholder_text='DNS server address')
         if custom:
             self.address.set_text(before['dns'])
-        dns.add(self.address)
-        self.provider.connect('changed', lambda combo: self.address.set_sensitive(combo.get_active_id() == 'custom'))
+        self.custom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.custom.set_no_show_all(True)
+        self.custom.add(self.address)
+        self.custom.add(dialogs.label('Enter an IP address, tls://hostname or https://hostname/dns-query.'))
+        self.custom.add(dialogs.label('For private AdGuard DNS, paste the full HTTPS address including the device ID. Omit credentials.'))
+        for child in self.custom.get_children():
+            child.show()
+        dns.add(self.custom)
+        self.dns_hint = dialogs.label('')
+        dns.add(Gtk.Separator())
+        dns.add(dialogs.label('While connected', heading=True))
+        dns.add(self.dns_hint)
+        self.provider.connect('changed', self.provider_changed)
         self.provider.set_active_id('system' if before['system'] else 'custom' if custom else before['dns'])
-        dns.add(note('Enter an IP address, tls://hostname or https://hostname/dns-query. For private AdGuard DNS, paste the full DNS-over-HTTPS URL including the device ID. Do not include credentials.'))
-        dns.add(note('System DNS may use your router outside the VPN. Other choices let AdGuard change system DNS while connected. Test local and Tailscale names after connecting.'))
 
         sites = page('Website exclusions')
+        sites.add(dialogs.label('Website routing', heading=True))
         self.mode = Gtk.ComboBoxText()
         self.mode.append('general', 'General — listed sites bypass the VPN')
         self.mode.append('selective', 'Selective — only listed sites use the VPN')
         sites.add(self.mode)
-        sites.add(note('Each mode has its own list. Bypassed sites may see your real IP even with the kill switch on. This does not allowlist DNS filters.'))
+        sites.add(dialogs.label('Each mode has its own list. Sites that bypass the VPN can see your real IP even with the kill switch on. DNS filtering still applies.'))
         self.entry = Gtk.Entry(placeholder_text='example.org or *.example.org')
         row = Gtk.Box(spacing=6)
         row.pack_start(self.entry, True, True, 0)
@@ -77,14 +84,24 @@ class Editor(Gtk.Dialog):
         self.view.append_column(column)
         scroll = Gtk.ScrolledWindow(min_content_height=110)
         scroll.add(self.view)
-        sites.add(scroll)
+        self.empty = dialogs.label('')
+        self.empty.set_halign(Gtk.Align.CENTER)
+        self.empty.set_valign(Gtk.Align.CENTER)
+        self.empty.set_no_show_all(True)
+        overlay = Gtk.Overlay()
+        overlay.add(scroll)
+        overlay.add_overlay(self.empty)
+        sites.pack_start(overlay, True, True, 0)
         row = Gtk.Box(spacing=6)
         sites.add(row)
         for label, handler in [('Remove selected', self.remove), ('Clear entire list…', self.clear)]:
             button = Gtk.Button(label=label)
             button.connect('clicked', handler)
             row.add(button)
-        self.message = note('')
+        self.remove_button, self.clear_button = row.get_children()
+        self.view.get_selection().connect('changed', lambda selection:
+            self.remove_button.set_sensitive(selection.count_selected_rows() > 0))
+        self.message = dialogs.label('')
         box.add(self.message)
         self.mode.connect('changed', self.refresh)
         self.mode.connect('changed', lambda *_: self.search.set_text(''))
@@ -108,6 +125,15 @@ class Editor(Gtk.Dialog):
         else:
             self.message.set_text('Changes apply on your next connection.')
 
+    def provider_changed(self, combo):
+        choice = combo.get_active_id()
+        self.custom.set_visible(choice == 'custom')
+        self.address.set_sensitive(choice == 'custom')
+        self.dns_hint.set_text(
+            'Your current DNS settings stay in place. Your router may handle DNS requests outside the VPN.'
+            if choice == 'system' else
+            'AdGuard will change system DNS while the VPN is active. Check local and Tailscale names after connecting.')
+
     def current(self):
         return self.lists[self.mode.get_active_id()]
 
@@ -116,6 +142,11 @@ class Editor(Gtk.Dialog):
         for item in sorted(self.current()):
             if self.search.get_text().lower() in item:
                 self.model.append([item])
+
+        self.remove_button.set_sensitive(False)
+        self.clear_button.set_sensitive(bool(self.current()))
+        self.empty.set_text('No matching sites' if self.search.get_text() else 'No websites in this list')
+        self.empty.set_visible(len(self.model) == 0)
 
     def add_site(self, *_):
         try:
@@ -128,7 +159,7 @@ class Editor(Gtk.Dialog):
             self.message.set_text(str(error))
             return
         self.current().add(item)
-        self.message.set_text('Added. Save to apply on your next connection.')
+        self.message.set_text('Website added. Save and reconnect to apply.' if self.online else 'Website added. Save to apply on your next connection.')
         self.entry.set_text('')
         self.search.set_text('')
         self.refresh()
@@ -140,7 +171,7 @@ class Editor(Gtk.Dialog):
             self.refresh()
 
     def clear(self, *_):
-        if self.current() and confirm(self, 'Clear every domain in this mode, including hidden search results?'):
+        if self.current() and confirm(self, 'Clear this website list?', 'This removes every domain in the current mode, including sites hidden by your search. Save to apply the change.', 'Clear list'):
             self.current().clear()
             self.refresh()
 
@@ -255,9 +286,12 @@ class Controller:
             self.reset()
         text = error or ('VPN reconnected. Settings and tunnel verified.' if action == 'profile-apply'
                          else 'Settings saved and verified. Connect to test them.')
-        dialog = Gtk.MessageDialog(transient_for=parent, modal=True, text=text, buttons=Gtk.ButtonsType.OK)
-        dialog.run()
-        dialog.destroy()
+        title = ('Settings saved' if not error else
+                 'Authorization cancelled' if error == 'Authorization cancelled.' else
+                 'Could not save settings' if saving else 'Could not load settings')
+        if title == 'Authorization cancelled':
+            return
+        dialogs.run(dialogs.message(parent, title, text, error=bool(error)))
 
     def edit(self, data):
         parent = self.parent
@@ -273,7 +307,7 @@ class Controller:
                 continue
             if after == data:
                 break
-            if after['mode'] == 'selective' and not confirm(dialog, 'Almost all traffic may leave outside the VPN, even with the kill switch on. Use Selective mode?'):
+            if after['mode'] == 'selective' and not confirm(dialog, 'Use Selective mode?', 'Only listed sites will use the VPN. Almost all other traffic may expose your real IP even with the kill switch on.', 'Use Selective mode'):
                 continue
             if parent.busy or parent.info.get('mode') != ('online' if dialog.online else 'offline'):
                 dialog.message.set_text('Connection changed. Reopen settings.')
