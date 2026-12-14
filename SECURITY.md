@@ -4,7 +4,7 @@ This unofficial desktop app changes system-wide networking. Use a trusted single
 
 ## Privilege boundary
 
-The GTK interface runs as the desktop user. PolicyKit authorizes a fixed control helper. Optional enrollment permits any program in the enrolled active local session to disconnect or change protection. Account operations, installation, updates and enrollment still require administrator approval. The app grants no sudo rules. Legacy rules require separate review.
+The GTK interface runs as the desktop user. PolicyKit authorizes a fixed control helper. Optional enrollment permits any program in the enrolled active local session to disconnect or change protection. Enrolling with 1.1.0 also lets that session view DNS and website lists via a separate read-only helper. Older grants keep their existing scope. Profile changes, account operations, installation, updates and enrollment still require administrator approval. A custom DNS device ID and website names can appear in process arguments during configuration. The app grants no sudo rules. Legacy rules require separate review.
 
 The manager checks root ownership and write restrictions along the CLI path before privileged execution. Direct files and one trusted file symlink are supported. Review any refusal before proceeding. Never make an untrusted executable privileged simply to clear a warning.
 
@@ -16,7 +16,7 @@ The installer is pinned to AdguardTeam/AdGuardVPNCLI commit ec31dc136b755184ec84
 
 ## Limits
 
-Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and always permits the VPN service and can allow private networks and the active Tailscale service according to Settings. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The app contacts api.ipify.org through the tunnel for IPv4 verification. A cached IP does not prove continuous connectivity.
+Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and always permits the VPN service and can allow private networks and the active Tailscale service according to Settings. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The VPN service can send traffic directly. General exclusions and unlisted destinations in Selective mode can therefore expose the regular IP even with the guard active. The app binds its api.ipify.org IPv4 check to tun0. Its result describes that request only. A cached IP does not prove continuous connectivity.
 
 Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Use the Security tab’s private reporting option when available. If unavailable, open an issue asking for a private contact without disclosing technical details.
 

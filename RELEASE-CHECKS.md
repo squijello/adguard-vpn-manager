@@ -1,4 +1,4 @@
-# Release checks for 1.0
+# Release checks
 
 Record the build, OS, CLI version and result for each test. Mark anything untested explicitly. Use a local console and avoid sensitive traffic during network transitions.
 
@@ -45,3 +45,10 @@ Record the build, OS, CLI version and result for each test. Mark anything untest
 - A separate Ubuntu runner started with empty root-owned /opt and /usr/local directories in a private mount namespace. The manager detected the missing CLI, installed the vendor CLI 1.8.3 and reported login required. Desktop-user preflight and removal with the vendor CLI retained passed. No live account was used.
 - Desktop and laptop beta testing included Zorin OS 18.2 on Wi-Fi, CLI 1.7.12 migration and update to 1.8.3, Toronto to Montreal switching, LAN and Tailscale combinations, passwordless startup and tray behavior.
 - Outstanding manual coverage includes fresh account authentication on the final build, second-account behavior, independent dual-stack packet capture during live switching, roaming and suspend. The automated checks do not certify leak prevention.
+
+
+## 1.1.0 testing
+
+- Desktop release candidates with AdGuard VPN CLI 1.8.3 confirmed private DNS-over-HTTPS using the provider query log, a public lookup on tun0, and different IPv4 addresses for an excluded website and a control website while the guard reported active.
+- RC5 passed 152 unit tests, desktop smoke checks in both themes, isolated network and split DNS tests, and signed-out CLI configuration readback. The reconnect failure test used a real firewall with simulated tunnel starts and profile writes.
+- Selective routing, independent capture during live failure recovery, DNS restoration across suspend, and the complete [live checklist](TEST-1.1.md) remain unverified on the final build.
