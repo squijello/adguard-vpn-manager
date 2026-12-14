@@ -203,10 +203,12 @@ class Controller:
     def __init__(self, parent, helper, worker):
         self.parent, self.helper, self.worker = parent, helper, worker
         self.generation = 0
+        self.read_timer = None
         self.reset()
 
     def reset(self):
         self.generation += 1
+        self.stop_read_feedback()
         self.parent.profile_button.set_label('DNS and website exclusions…')
         self.parent.profile_button.set_sensitive(True)
         self.cache = None
@@ -214,23 +216,40 @@ class Controller:
         self.loading = self.waiting = False
         self.stamp = 0
 
+    def show_read_feedback(self):
+        self.read_timer = None
+        self.parent.profile_button.set_sensitive(False)
+        self.parent.profile_spinner.show()
+        self.parent.profile_spinner.start()
+        return False
+
+    def stop_read_feedback(self):
+        if self.read_timer is not None:
+            GLib.source_remove(self.read_timer)
+            self.read_timer = None
+        self.parent.profile_spinner.stop()
+        self.parent.profile_spinner.hide()
+
     def preload(self):
         if not self.loading:
             self.loading = True
             self.worker(self.request, self.generation, 'preload')
 
     def open(self, *_):
-        if self.parent.busy:
+        if self.parent.busy or self.waiting:
             return
         if self.cache is not None and time.monotonic() - self.stamp < 300:
             self.edit(self.cache)
             return
         self.waiting = True
-        self.parent.profile_button.set_sensitive(False)
-        self.parent.profile_button.set_label('Reading settings…')
+        # Ignore duplicate clicks immediately, without repainting for fast reads.
+        self.read_timer = GLib.timeout_add(400, self.show_read_feedback)
         if not self.loading:
-            self.loading = True
-            self.worker(self.request, self.generation, 'profile-read')
+            self.read_profile()
+
+    def read_profile(self):
+        self.loading = True
+        self.worker(self.request, self.generation, 'profile-read')
 
     def request(self, generation, action, payload=None):
         error = data = None
@@ -261,16 +280,20 @@ class Controller:
         self.loading = False
         saving = action in ('profile-save', 'profile-apply')
         if action == 'preload' and data is None and self.waiting:
-            self.open()
-            return
+            if parent.busy:
+                self.waiting = False
+            else:
+                self.read_profile()
+                return
+        self.stop_read_feedback()
         if saving:
             parent.busy = False
             parent.panel.set_sensitive(True)
             parent.quit_item.set_sensitive(True)
             parent.last_command = time.monotonic_ns()
             parent.detail.set_text('Refreshing VPN status…')
+            parent.profile_button.set_label('DNS and website exclusions…')
         parent.profile_button.set_sensitive(True)
-        parent.profile_button.set_label('DNS and website exclusions…')
         if action == 'preload' and data is not None:
             self.authorized = True
         if data is not None and self.authorized:

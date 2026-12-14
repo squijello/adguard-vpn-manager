@@ -195,9 +195,15 @@ class Window(Gtk.ApplicationWindow):
         box.add(Gtk.Separator())
         import profile_ui
         self.profile_button=Gtk.Button(label='DNS and website exclusions…')
+        profile_row=Gtk.Overlay()
+        profile_row.add(self.profile_button)
+        self.profile_spinner=Gtk.Spinner(halign=Gtk.Align.END,valign=Gtk.Align.CENTER,
+                                         margin_end=10,no_show_all=True)
+        profile_row.add_overlay(self.profile_spinner)
+        profile_row.set_overlay_pass_through(self.profile_spinner,True)
         self.profiles=profile_ui.Controller(self,helper,worker)
         self.profile_button.connect('clicked',self.profiles.open)
-        box.add(self.profile_button)
+        box.add(profile_row)
         self.logout=Gtk.Button(label='Sign out')
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
         access=Gtk.Button(label='Passwordless controls…')
@@ -700,6 +706,24 @@ class Window(Gtk.ApplicationWindow):
             assert self.profiles.cache==sample
             self.profiles.reset()
             assert self.profiles.cache is None
+            from unittest.mock import patch
+            button=self.profile_button
+            label=button.get_label()
+            with patch.object(self.profiles,'worker') as read, patch.object(self.profiles,'edit') as edit:
+                button.clicked()
+                button.clicked()
+                read.assert_called_once()
+                assert button.get_sensitive() and button.get_label()==label
+                assert not self.profile_spinner.get_visible()
+                self.profiles.finish(self.profiles.generation,'profile-read',sample,None)
+                edit.assert_called_once_with(sample)
+                assert self.profiles.read_timer is None
+                self.profiles.preload()
+                button.clicked()
+                self.profiles.finish(self.profiles.generation,'preload',None,None)
+                assert read.call_count==3 and self.profiles.read_timer is not None
+                self.profiles.reset()
+                assert self.profiles.read_timer is None and button.get_sensitive()
             theme=Gtk.IconTheme.get_default()
             assert self.network_choice()==('on','auto')
             assert helper('network','Toronto','on','off','auto')[1]=='/usr/lib/avm/control'
