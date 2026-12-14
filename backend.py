@@ -485,8 +485,14 @@ def public_ip():
 def profile_cli(*args):
     try:
         return run(CLI, *args, data='', timeout=10)
-    except Exception:
-        raise RuntimeError('Could not access AdGuard profile.') from None
+    except sp.TimeoutExpired:
+        step = vpn_profile.READ_STEPS.get(args)
+        message = f'AdGuard timed out reading {step}.' if step else 'AdGuard profile update timed out.'
+        raise RuntimeError(message) from None
+    except (OSError, RuntimeError, ValueError, sp.SubprocessError):
+        step = vpn_profile.READ_STEPS.get(args)
+        message = f'AdGuard could not read {step}.' if step else 'AdGuard profile update failed.'
+        raise RuntimeError(message) from None
 
 
 def edit_profile(action, request):

@@ -154,25 +154,30 @@ class Editor(Gtk.Dialog):
 
 def open_editor(parent, helper, worker):
     def request(payload=None):
+        error = None
         try:
             proc = sp.run(helper('profile-save' if payload else 'profile-read'),
                           input=json.dumps(payload) if payload else '', text=True,
                           capture_output=True, timeout=150)
             if proc.returncode:
+                error = profile.failure(proc.returncode, proc.stderr)
                 raise RuntimeError()
             data = profile.validate(json.loads(proc.stdout))
             if payload and data != payload['after']:
                 raise RuntimeError()
-        except Exception:
+        except sp.TimeoutExpired:
+            error = 'The settings helper timed out.'
             data = None
-        GLib.idle_add(finish, data, bool(payload))
+        except (OSError, ValueError, RuntimeError):
+            data = None
+            error = error or 'Invalid response from the settings helper.'
+        GLib.idle_add(finish, data, bool(payload), error)
 
-    def finish(data, saving):
+    def finish(data, saving, error):
         parent.profile_button.set_sensitive(True)
         if saving or data is None:
             text = ('Settings saved and verified. Connect to test them.' if data else
-                    'Save unconfirmed. Reopen and verify both lists and DNS before connecting.' if saving else
-                    'Unable to read settings. Check authorization and CLI compatibility.')
+                    'Save unconfirmed. ' + error if saving else error)
             dialog = Gtk.MessageDialog(transient_for=parent, modal=True, text=text, buttons=Gtk.ButtonsType.OK)
             dialog.run()
             dialog.destroy()

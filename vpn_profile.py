@@ -56,33 +56,73 @@ def validate(data):
     return result
 
 
+READ_STEPS = {
+    ('config', 'show'): 'DNS configuration',
+    ('site-exclusions', 'mode'): 'website mode',
+    ('site-exclusions', 'show', '--for-mode', 'general'): 'General list',
+    ('site-exclusions', 'show', '--for-mode', 'selective'): 'Selective list',
+}
+
+
+def failure(code, stderr):
+    if code == 126:
+        return 'Authorization cancelled.'
+    if code == 127:
+        return 'Authorization was unavailable or denied.'
+    # Only relay fixed diagnostics. CLI stderr can contain private domains.
+    for line in stderr.splitlines():
+        if line in ('Disconnect before saving settings.',
+                    'Profile changed. Reopen settings.',
+                    'Rollback unverified. Check both lists and DNS before reconnecting.',
+                    'Save failed. Previous CLI settings restored.',
+                    'Another VPN command is running. No change was made.',
+                    'Status check did not finish. No change was made.'):
+            return line
+        for step in READ_STEPS.values():
+            if line in (f'AdGuard timed out reading {step}.',
+                        f'AdGuard could not read {step}.',
+                        f'Unexpected AdGuard response for {step}.'):
+                return line
+    return 'Could not verify the AdGuard profile.'
+
+
 def read(cli):
     def lines(*args):
         output = re.sub(r'\x1b\[[0-9;]*m', '', cli(*args))
         return output.split('\n\n> AdGuard VPN v', 1)[0].strip().splitlines()
 
-    config = lines('config', 'show')
-    def field(name):
-        value, = [s.strip().split(':', 1)[1].strip() for s in config if s.strip().startswith(name + ':')]
-        return value
-
-    dns = field('DNS upstream')
-    if dns == 'Default (provided by AdGuard VPN)':
-        dns = 'default'
-    flag = field('Change system DNS')
-    if flag not in ('on', 'off', 'not set'):
-        raise ValueError('Unknown DNS switch.')
-    current, = lines('site-exclusions', 'mode')
-    mode = current.removeprefix('Current exclusion mode is ').lower()
-    if current != 'Current exclusion mode is ' + mode.upper():
-        raise ValueError('Unknown site mode.')
-    result = dict(dns=dns, system=flag != 'on', mode=mode)
-    for key in MODES:
-        header, *items = lines('site-exclusions', 'show', '--for-mode', key)
-        if header != 'Exclusions for ' + key.upper() + ' mode:':
-            raise ValueError('Unexpected exclusion list.')
-        result[key] = items
+    for args, step in READ_STEPS.items():
+        try:
+            parsed = lines(*args)
+            if args == ('config', 'show'):
+                dns = field(parsed, 'DNS upstream')
+                if dns == 'Default (provided by AdGuard VPN)':
+                    dns = 'default'
+                flag = field(parsed, 'Change system DNS')
+                if flag not in ('on', 'off', 'not set'):
+                    raise ValueError
+                result = dict(dns=upstream(dns), system=flag != 'on')
+            elif args == ('site-exclusions', 'mode'):
+                current, = parsed
+                mode = current.removeprefix('Current exclusion mode is ').lower()
+                if mode not in MODES or current != 'Current exclusion mode is ' + mode.upper():
+                    raise ValueError
+                result['mode'] = mode
+            else:
+                key = args[-1]
+                header, *items = parsed
+                if header != 'Exclusions for ' + key.upper() + ' mode:':
+                    raise ValueError
+                result[key] = [domain(item) for item in items]
+        except ValueError:
+            raise ValueError(f'Unexpected AdGuard response for {step}.') from None
     return validate(result)
+
+
+def field(config, name):
+    value, = [s.strip().split(':', 1)[1].strip() for s in config if s.strip().startswith(name + ':')]
+    return value
+
 
 
 def write(cli, old, new):

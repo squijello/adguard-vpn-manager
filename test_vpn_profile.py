@@ -87,3 +87,17 @@ class Routing(unittest.TestCase):
         (self.root/'routing.json').write_text(json.dumps(EDIT))
         with patch.object(backend,'ROOT',self.root):
             self.assertEqual(backend.routing_status({}),dict(dns_policy='vpn',site_mode='selective'))
+
+    def test_private_diagnostics(self):
+        for command, step in p.READ_STEPS.items():
+            for error in (RuntimeError('secret.example'), backend.sp.TimeoutExpired(command, 10)):
+                with patch.object(backend,'run',side_effect=error):
+                    with self.assertRaises(RuntimeError) as result:
+                        backend.profile_cli(*command)
+                message = p.failure(1, str(result.exception))
+                self.assertIn(step, message)
+                self.assertNotIn('secret', message)
+                self.assertEqual('timed out' in message,isinstance(error,backend.sp.TimeoutExpired))
+        self.assertNotIn('secret',p.failure(1,'AdGuard could not read secret.example.'))
+        self.assertIn('cancelled',p.failure(126,''))
+        self.assertIn('denied',p.failure(127,''))
