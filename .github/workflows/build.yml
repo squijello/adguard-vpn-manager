@@ -16,7 +16,7 @@ jobs:
           sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
           bash build.sh
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.1 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.2 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
             echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
@@ -35,14 +35,18 @@ jobs:
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.1.0/$current" -o "$current"
             echo "3a0755c2fa74561ca937b84e537b0d81991f1ae4f1c386822433b645c15b17fd  $current" | sha256sum -c -
             sudo apt-get install -y "./$current"
-            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.1.1",upgrade.installed_version())'
+          last=adguard-vpn-manager_1.1.1_all.deb
+          curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.1.1/$last" -o "$last"
+          echo "d02a39db5dbb69b0b37a7e502bcf446583ba5189a037af63302808b8c18ab294  $last" | sha256sum -c -
+          sudo apt-get install -y "./$last"
+            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.1.2",upgrade.installed_version())'
           fi
           sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.1 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.2 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             if sudo grep -q profile-view "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"; then exit 1; fi
             sudo /usr/lib/avm/access revoke
-            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.1.1
+            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.1.2
             echo "Upgrade from 1.0.3 through 1.0.5 and 1.0.6 preserved enrollment"
 
           fi
@@ -237,7 +241,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.1.1'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.1.2'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -270,7 +274,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.1.1
+          test "$tag" = v1.1.2
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
@@ -285,6 +289,6 @@ jobs:
           with patch.object(updates.subprocess,'run') as request:
               request.return_value.stdout=open('published.json','rb').read()
               target=updates.latest()
-              assert target=='1.1.1' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0'))
-              print('Stable update offered from 1.0.6, RC5 and 1.1.0:',target)
+              assert target=='1.1.2' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1'))
+              print('Stable update offered from 1.0.6, RC5, 1.1.0 and 1.1.1:',target)
           PYTHON
