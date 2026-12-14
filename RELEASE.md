@@ -1,6 +1,8 @@
-• On Wayland, Settings now replaces the connection controls inside the existing window at every screen size. This also covers the X11 backend in a Wayland session.
+This maintenance update simplifies how Settings opens and closes. The layout stays the same as in v1.1.4.
 
-• Select Settings again to return. Scroll within Settings if needed. Standalone X11 desktops keep the expanding layout.
+• On Wayland, Settings uses the existing window. On standalone X11, the window expands to fit the controls.
+
+• New automated checks verify that Settings starts at the top on both the first and second opening.
 
 Your VPN settings and permissions stay unchanged.
 
@@ -11,7 +13,7 @@ Choose Settings → Check for updates in AdGuard VPN Manager and approve the ins
 For a manual upgrade, quit the interface from the tray first. Download the package and SHA256SUMS to the same directory and run
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.1.4_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.1.5_all.deb
 ```
 
-[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.1.4/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.1.4/SECURITY.md)
+[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.1.5/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.1.5/SECURITY.md)
