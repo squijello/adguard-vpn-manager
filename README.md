@@ -59,7 +59,7 @@ In Settings open Passwordless controls and choose Allow or Revoke. Authenticate 
 
 Choose one command. This permission persists across upgrades. Earlier grants do not include viewing DNS and websites. Choose Allow again to add viewing. AVM preloads settings into memory for up to five minutes on enrolled sessions and verifies them again before writing. Quit and reopen after changing permission. Any program in the enrolled active local account can view DNS settings and private website lists, check status, start or stop the machine-wide VPN and turn off the firewall guard. Only enroll a trusted account. The rule checks the polkit subject and exact control executable. Other accounts and inactive or remote sessions retain normal authorization. Account actions, enrollment, CLI installation and updates use separate privileged paths. Revoke before deleting or renaming the user. Already running monitors must exit to end their existing authorization. Package removal deletes the generated rules.
 
-## RC4 testing
+## RC5 testing
 
 On this branch, open **Settings → DNS and website exclusions**. Saving requires administrator approval. When connected, Save and reconnect restarts the tunnel using the saved location choice, with the guard in place. The fastest location can change. Expect an interruption. If recovery fails, check VPN and firewall status before browsing. An intentional disconnect opens direct internet access. Changes affect the machine. Read [the live test checklist](TEST-1.1.md) before enabling either feature.
 

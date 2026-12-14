@@ -41,7 +41,7 @@ class Editor(Gtk.Dialog):
 
         dns = page('DNS')
         self.provider = Gtk.ComboBoxText()
-        self.provider.append('system', 'System DNS (unchanged)')
+        self.provider.append('system', 'System DNS')
         for key, name in profile.PRESETS.items():
             self.provider.append(key, name)
         self.provider.append('custom', 'Custom DNS')

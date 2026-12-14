@@ -618,6 +618,7 @@ class Window(Gtk.ApplicationWindow):
             editor=Editor(self,sample)
             editor.show_all()
             assert editor.result()==sample
+            assert editor.provider.get_active_text()=="System DNS"
             editor.entry.set_text('*.Example.org')
             editor.add_site()
             editor.mode.set_active_id('selective')
@@ -647,6 +648,7 @@ class Window(Gtk.ApplicationWindow):
             editor=Editor(self,dict(sample,system=False,dns='1.1.1.1'))
             editor.provider.set_active_id('system')
             assert editor.result()==sample
+            assert editor.provider.get_active_text()=="System DNS"
             editor.destroy()
             editor=Editor(self,dict(sample,dns='9.9.9.9'))
             assert editor.result()['dns']=='9.9.9.9'
