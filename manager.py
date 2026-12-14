@@ -658,6 +658,7 @@ class Window(Gtk.ApplicationWindow):
             editor=Editor(self,sample)
             editor.show_all()
             assert editor.result()==sample
+            assert not editor.ack.get_visible()
             assert editor.provider.get_active_text()=="System DNS"
             editor.entry.set_text('*.Example.org')
             editor.add_site()
@@ -700,6 +701,27 @@ class Window(Gtk.ApplicationWindow):
             editor=Editor(self,sample)
             assert editor.save.get_sensitive() and editor.save.get_label()=='Save and reconnect'
             assert editor.provider.get_sensitive()
+            editor.destroy()
+            sites=dict(sample,general=['example.org'])
+            editor=Editor(self,sites)
+            editor.show_all()
+            assert editor.ack.get_visible() and not editor.ack.get_active()
+            editor.ack.set_active(True)
+            assert editor.save.get_label()=='Save' and editor.result()==sites
+            editor.search.set_text('missing')
+            assert editor.ack.get_active() and not editor.ack.get_sensitive()
+            editor.search.set_text('')
+            editor.entry.set_text('another.org')
+            editor.add_site()
+            assert not editor.ack.get_active() and editor.save.get_label()=='Save and reconnect'
+            editor.mode.set_active_id('selective')
+            assert not editor.ack.get_visible()
+            editor.destroy()
+            self.info['bypass_acknowledged']=True
+            editor=Editor(self,sites)
+            assert editor.ack.get_active()
+            editor.ack.set_active(False)
+            assert editor.save.get_label()=='Save'
             editor.destroy()
             self.info=old_info
             self.profiles.finish(self.profiles.generation,'preload',sample,None)
@@ -765,7 +787,7 @@ class Window(Gtk.ApplicationWindow):
             desktop=Gio.DesktopAppInfo.new(APP_ID+'.desktop')
             assert desktop and desktop.get_name()=='AdGuard VPN Manager'
             assert desktop.get_string('Icon')==self.get_icon_name()==APP_ID
-            for suffix in ('','-offline','-alert','-switching','-bypass'):
+            for suffix in ('','-offline','-alert','-switching','-bypass','-acknowledged'):
                 assert theme.load_icon(APP_ID+suffix,22,0)
             print('Launcher, icon names, tray assets and non-selectable status verified')
             if not self.auto:
@@ -919,7 +941,12 @@ class Window(Gtk.ApplicationWindow):
                 self.show_state(dict(mode='online',city='Toronto',guard=protected,site_mode=routing))
                 assert self.tray.get_icon()==self.icon.get_icon_name()[0]==APP_ID+suffix
                 assert self.title_label.get_text()==('Site bypass active' if routing=='general' else 'Selective VPN')
-            print('General bypass, Selective mode and kill switch indicator priority verified')
+            for routing,guard,ack,suffix in [('general',True,True,'-acknowledged'),
+                    ('general',False,True,'-alert'),('general',None,True,'-alert'),
+                    ('general',True,'true','-bypass'),('selective',True,True,'-alert')]:
+                self.show_state(dict(mode='online',guard=guard,site_mode=routing,bypass_acknowledged=ack))
+                assert self.tray.get_icon()==self.icon.get_icon_name()[0]==APP_ID+suffix
+            print('Acknowledged bypass, General, Selective and kill switch indicators verified')
             self.show_state(dict(mode='online',city='',guard=True,metadata='timeout',ip='192.0.2.1'))
             assert self.detail.get_text()=='Kill switch active\n192.0.2.1' and self.action=='off'
             assert self.tray.get_icon()==APP_ID
@@ -1228,7 +1255,7 @@ class Window(Gtk.ApplicationWindow):
             if online and not info.get('city') and info.get('requested_location') else None)
         self.detail.set_text(detail)
         if online and guard is True and info.get('site_mode')=='general':
-            status_icon=APP_ID+'-bypass'
+            status_icon=APP_ID+('-acknowledged' if info.get('bypass_acknowledged') is True else '-bypass')
         elif online and guard and not info.get('site_mode'):
             status_icon=APP_ID
         elif online or guard or mode in ('error','external'):

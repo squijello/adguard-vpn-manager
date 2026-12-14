@@ -583,6 +583,28 @@ def apply_connected(request):
 
 
 def edit_profile(action, request):
+    # Only the administrator save path may change the machine-wide indicator.
+    if action == 'profile-read' or 'acknowledge' not in request:
+        return change_profile(action, request)
+    enabled = request['acknowledge']
+    before = vpn_profile.validate(request['before'])
+    after = vpn_profile.validate(request['after'])
+    if type(enabled) is not bool or (enabled and not vpn_profile.bypass_fingerprint(after)):
+        raise ValueError('Invalid acknowledgement.')
+    if before == after:
+        # Already under the editor and foreground locks. No tunnel operations.
+        if vpn_profile.expected(ROOT) != after or read_profile() != after:
+            raise RuntimeError('Profile changed. Reopen settings.')
+    else:
+        after = change_profile(action, request)
+    try:
+        vpn_profile.acknowledge(ROOT, after, enabled)
+    except OSError:
+        raise RuntimeError('Could not store acknowledgement. Reopen settings to verify changes.') from None
+    return after
+
+
+def change_profile(action, request):
     if action == 'profile-apply':
         return apply_connected(request)
     if action == 'profile-read':
@@ -598,7 +620,10 @@ def edit_profile(action, request):
 
 def routing_status(info):
     saved = vpn_profile.expected(ROOT)
+    info.pop('bypass_acknowledged', None)
     if saved:
+        if vpn_profile.acknowledged(ROOT, saved):
+            info['bypass_acknowledged'] = True
         info['dns_policy'] = 'system' if saved['system'] else 'vpn'
         if saved['mode'] == 'selective' or saved['general']:
             info['site_mode'] = saved['mode']

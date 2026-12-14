@@ -101,6 +101,17 @@ class Editor(Gtk.Dialog):
         self.remove_button, self.clear_button = row.get_children()
         self.view.get_selection().connect('changed', lambda selection:
             self.remove_button.set_sensitive(selection.count_selected_rows() > 0))
+        self.ack = Gtk.CheckButton(label='Acknowledge these website exclusions')
+        self.ack.set_no_show_all(True)
+        self.ack.set_tooltip_text('Show a green split arrow for this entire list when the kill switch is active.')
+        sites.add(self.ack)
+        self.ack_hint = dialogs.label('Green split arrow with the kill switch on. Bypassed sites still see your real IP.')
+        self.ack_hint.set_no_show_all(True)
+        sites.add(self.ack_hint)
+        self.was_acknowledged = (parent.info.get('bypass_acknowledged') is True
+                                 and bool(profile.bypass_fingerprint(before)))
+        self.ack.set_active(self.was_acknowledged)
+        self.ack_list = (before['mode'], tuple(before['general']))
         self.message = dialogs.label('')
         box.add(self.message)
         self.mode.connect('changed', self.refresh)
@@ -119,9 +130,33 @@ class Editor(Gtk.Dialog):
             self.entry.set_sensitive(False)
             add.set_sensitive(False)
             row.set_sensitive(False)
+            self.ack.set_sensitive(False)
             # Keep the list selector and search usable for inspection.
             self.mode.set_tooltip_text('Preview either list.')
             self.save.set_sensitive(False)
+        else:
+            self.message.set_text('Changes apply on your next connection.')
+
+        self.ack.connect('toggled', self.update_save)
+        self.provider.connect('changed', self.update_save)
+        self.address.connect('changed', self.update_save)
+        self.entry.connect('changed', self.update_save)
+        self.mode.connect('changed', self.update_save)
+
+    def update_save(self, *_):
+        if not self.save.get_sensitive():
+            return
+        try:
+            unchanged = self.result() == self.before
+        except ValueError:
+            unchanged = False
+        only_ack = unchanged and self.ack.get_active() != self.was_acknowledged
+        if only_ack:
+            self.save.set_label('Save')
+            self.message.set_text('Only the indicator changes for this computer. The VPN will not reconnect.')
+        elif self.online:
+            self.save.set_label('Save and reconnect')
+            self.message.set_text('Saving will reconnect the VPN with the kill switch active.')
         else:
             self.message.set_text('Changes apply on your next connection.')
 
@@ -138,6 +173,19 @@ class Editor(Gtk.Dialog):
         return self.lists[self.mode.get_active_id()]
 
     def refresh(self, *_):
+        key = (self.mode.get_active_id(), tuple(sorted(self.lists['general'])))
+        if key != self.ack_list:
+            self.ack_list = key
+            self.ack.set_active(False)
+        eligible = key[0] == 'general' and bool(key[1])
+        self.ack.set_visible(eligible)
+        self.ack_hint.set_visible(eligible)
+        if eligible and self.save.get_sensitive():
+            self.ack.set_sensitive(not self.search.get_text())
+            self.ack_hint.set_text('Clear the search to review the entire list.' if self.search.get_text()
+                                   else 'Show a green split arrow with the kill switch on. Changing the list resets this choice.')
+        if hasattr(self, 'online'):
+            self.update_save()
         self.model.clear()
         for item in sorted(self.current()):
             if self.search.get_text().lower() in item:
@@ -271,9 +319,10 @@ class Controller:
             error = 'The settings helper timed out. Check status before retrying.'
         except (OSError, ValueError, RuntimeError, IndexError):
             error = error or 'Invalid response from the settings helper.'
-        GLib.idle_add(self.finish, generation, action, data, error)
+        only_ack = bool(payload and 'acknowledge' in payload and payload['before'] == payload['after'])
+        GLib.idle_add(self.finish, generation, action, data, error, only_ack)
 
-    def finish(self, generation, action, data, error):
+    def finish(self, generation, action, data, error, only_ack=False):
         if generation != self.generation:
             return
         parent = self.parent
@@ -309,6 +358,8 @@ class Controller:
             self.reset()
         text = error or ('VPN reconnected. Settings and tunnel verified.' if action == 'profile-apply'
                          else 'Settings saved and verified. Connect to test them.')
+        if only_ack and not error:
+            text = 'Indicator preference saved. Website routing has not changed.'
         title = ('Settings saved' if not error else
                  'Authorization cancelled' if error == 'Authorization cancelled.' else
                  'Could not save settings' if saving else 'Could not load settings')
@@ -328,17 +379,21 @@ class Controller:
             except ValueError as error:
                 dialog.message.set_text(str(error))
                 continue
-            if after == data:
+            only_ack = after == data
+            acknowledged = dialog.ack.get_active()
+            if only_ack and acknowledged == dialog.was_acknowledged:
                 break
             if after['mode'] == 'selective' and not confirm(dialog, 'Use Selective mode?', 'Only listed sites will use the VPN. Almost all other traffic may expose your real IP even with the kill switch on.', 'Use Selective mode'):
                 continue
             if parent.busy or parent.info.get('mode') != ('online' if dialog.online else 'offline'):
                 dialog.message.set_text('Connection changed. Reopen settings.')
                 continue
-            action = 'profile-apply' if dialog.online else 'profile-save'
+            action = 'profile-apply' if dialog.online and not only_ack else 'profile-save'
             payload = dict(before=data, after=after, guard=parent.info.get('guard'),
                            lan=parent.network[0], tailscale=parent.network[1])
-            if dialog.online:
+            if acknowledged != dialog.was_acknowledged or (acknowledged and after['general'] != data['general']):
+                payload['acknowledge'] = acknowledged
+            if action == 'profile-apply':
                 parent.title_label.set_text('Applying VPN settings…')
                 parent.icon.set_from_icon_name(parent.get_icon_name()+'-alert',Gtk.IconSize.DIALOG)
                 parent.tray.set_icon_full(parent.get_icon_name()+'-alert','Applying VPN settings…')
@@ -346,7 +401,7 @@ class Controller:
             parent.panel.set_sensitive(False)
             parent.quit_item.set_sensitive(False)
             parent.profile_button.set_label('Saving settings…')
-            parent.detail.set_text('Applying settings and reconnecting…' if dialog.online else 'Saving settings…')
+            parent.detail.set_text('Applying settings and reconnecting…' if action == 'profile-apply' else 'Saving settings…')
             self.worker(self.request, self.generation, action, payload)
             break
         dialog.destroy()

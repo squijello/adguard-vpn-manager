@@ -156,3 +156,76 @@ class Routing(unittest.TestCase):
                 p.upstream('https://'+value)
             self.assertNotIn('secret',str(caught.exception))
             self.assertNotIn('does not appear',str(caught.exception))
+
+
+class Acknowledgement(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.enterContext(patch.object(backend, 'ROOT', self.root))
+        self.data = dict(BASE, general=['*.example.org', 'example.org'])
+        (self.root/'routing.json').write_text(json.dumps(self.data))
+        self.read = self.enterContext(patch.object(backend, 'read_profile', return_value=self.data))
+
+    def toggle(self, enabled):
+        return backend.edit_profile('profile-save', dict(before=self.data, after=self.data, acknowledge=enabled))
+
+    def test_ack_only_never_operates_tunnel(self):
+        with patch.object(backend, 'change_profile') as edit, patch.object(backend,'run') as run:
+            self.assertEqual(self.toggle(True), self.data)
+            self.assertTrue(p.acknowledged(self.root,self.data))
+            self.toggle(False)
+            self.assertFalse(p.acknowledged(self.root,self.data))
+            edit.assert_not_called()
+            run.assert_not_called()
+
+    def test_status_only_discloses_flag(self):
+        status = dict(dns_policy='system',site_mode='general')
+        self.assertEqual(backend.routing_status({}), status)
+        self.toggle(True)
+        self.assertEqual(backend.routing_status({}), dict(status,bypass_acknowledged=True))
+        self.assertNotIn('example.org',(self.root/'bypass.ack').read_text())
+        self.assertTrue(p.acknowledged(self.root,dict(self.data,general=self.data['general'][::-1])))
+        (self.root/'bypass.ack').write_bytes(b'bad')
+        self.assertEqual(backend.routing_status(dict(bypass_acknowledged=True)),status)
+
+    def test_stale_read_or_snapshot_rejected(self):
+        self.read.return_value = BASE
+        with self.assertRaisesRegex(RuntimeError,'Profile changed'):
+            self.toggle(True)
+        self.read.return_value = self.data
+        (self.root/'routing.json').unlink()
+        with self.assertRaisesRegex(RuntimeError,'Profile changed'):
+            self.toggle(True)
+        self.assertFalse(p.acknowledged(self.root,self.data))
+
+    def test_no_implicit_approval(self):
+        for bad in ('yes',1,None):
+            with self.assertRaises(ValueError):
+                self.toggle(bad)
+        for after in (BASE,EDIT):
+            with self.assertRaises(ValueError):
+                backend.edit_profile('profile-save',dict(before=self.data,after=after,acknowledge=True))
+
+    def test_change_and_restore_requires_new_approval(self):
+        for new in (BASE,dict(self.data,general=['other.example']),dict(self.data,mode='selective',selective=['other.org'])):
+            self.toggle(True)
+            with patch.object(p,'write'):
+                p.save(self.root,None,self.data,new,lambda:self.data)
+                self.assertNotIn('bypass_acknowledged',backend.routing_status({}))
+                p.save(self.root,None,new,self.data,lambda:new)
+                self.assertNotIn('bypass_acknowledged',backend.routing_status({}))
+
+    def test_dns_only_preserves_approval(self):
+        self.toggle(True)
+        with patch.object(p,'write'):
+            p.save(self.root,None,self.data,dict(self.data,dns='9.9.9.9',system=False),lambda:self.data)
+        self.assertIs(backend.routing_status({})['bypass_acknowledged'],True)
+
+    def test_failed_apply_cannot_grant_approval(self):
+        request = dict(before=BASE,after=self.data,acknowledge=True)
+        with patch.object(backend,'apply_connected',side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                backend.edit_profile('profile-apply',request)
+        self.assertFalse(p.acknowledged(self.root,self.data))

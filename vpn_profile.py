@@ -1,4 +1,5 @@
 """Strict adapter for the manager-owned CLI profile. No shell or network I/O."""
+import hashlib
 import ipaddress
 import json
 import re
@@ -88,6 +89,7 @@ def failure(code, stderr):
                     'Recovery unconfirmed. Kill switch retained. Check VPN status.',
                     'Disconnect before saving settings.',
                     'Profile changed. Reopen settings.',
+                    'Could not store acknowledgement. Reopen settings to verify changes.',
                     'Rollback unverified. Check both lists and DNS before reconnecting.',
                     'Save failed. Previous CLI settings restored.',
                     'Another VPN command is running. No change was made.',
@@ -156,6 +158,36 @@ def write(cli, old, new, snapshot):
         raise RuntimeError('CLI did not retain settings.')
 
 
+def bypass_fingerprint(data):
+    """Fingerprint only the normalized, active General list."""
+    if data['mode'] != 'general' or not data['general']:
+        return None
+    return hashlib.sha256(json.dumps(sorted(data['general'])).encode()).hexdigest()
+
+
+def acknowledged(root, data):
+    digest = bypass_fingerprint(data)
+    if not digest:
+        return False
+    try:
+        return (root / 'bypass.ack').read_bytes() == digest.encode()
+    except OSError:
+        return False
+
+
+def acknowledge(root, data, enabled):
+    path = root / 'bypass.ack'
+    if not enabled:
+        path.unlink(missing_ok=True)
+        return
+    digest = bypass_fingerprint(data)
+    if not digest:
+        raise ValueError('No active General exclusions.')
+    temp = root / 'bypass.ack.tmp'
+    temp.write_bytes(digest.encode())
+    temp.replace(path)
+
+
 def expected(root):
     try:
         return validate(json.loads((root / 'routing.json').read_text()))
@@ -179,9 +211,14 @@ def save(root, cli, previous, requested, snapshot=None):
     # Journal the known state before the first mutation. Interrupted writes
     # cannot pass the next connection check with a partially edited list.
     if expected(root) is None:
+        acknowledge(root, old, False)
         commit(old)
     try:
         write(cli, old, new, snapshot)
+        # Invalidate before publishing a changed list, even if a later save
+        # restores the old domains. DNS-only edits preserve acknowledgement.
+        if bypass_fingerprint(old) != bypass_fingerprint(new):
+            acknowledge(root, old, False)
         commit(new)
     except Exception:
         try:

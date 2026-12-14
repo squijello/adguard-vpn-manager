@@ -4,16 +4,16 @@ A GTK desktop app for the AdGuard VPN command-line client. Search for a city, ch
 
 **Independent community project.** This application uses its own artwork. It is unaffiliated with AdGuard and has no endorsement from AdGuard. The vendor CLI is installed separately and is subject to its own terms.
 
-## Install 1.2.1
+## Install 1.3.0
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. The desktop tests used Zorin OS 18.2 on x86-64. Tailscale and a home network are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.2.1/adguard-vpn-manager_1.2.1_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.2.1/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.3.0/adguard-vpn-manager_1.3.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.3.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.2.1_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.3.0_all.deb
 ```
 
 The checksum checks file integrity. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -69,7 +69,15 @@ Open **Settings → DNS and website exclusions**. Saving requires administrator 
 
 System DNS leaves the system resolver in place. Other choices delegate DNS changes to AdGuard while connected. The displayed selection records configuration. Check the actual resolver, local names and Tailscale separately. Custom DNS accepts an IP, tls://hostname or https://hostname/dns-query without credentials. Private AdGuard DNS users can paste the full https://d.adguard-dns.com/dns-query/DEVICE_ID URL. Treat this URL as private. It is visible to enrolled viewers and may appear in the local CLI process arguments during a change.
 
-General lets listed sites bypass the VPN. Selective sends only listed sites through it and may expose most traffic. These are separate lists of up to 200 domains each. Use separate entries for example.org and *.example.org. Website routing does not change DNS filtering. AVM leaves its firewall rules intact. The VPN service itself has direct network access. With the kill switch active, a blue split arrow indicates General exclusions. Selective mode and an inactive kill switch both show an amber warning. An observed IP only describes the verification request.
+General lets listed sites bypass the VPN. Selective sends only listed sites through it and may expose most traffic. These are separate lists of up to 200 domains each. Use separate entries for example.org and *.example.org. Website routing does not change DNS filtering. AVM leaves its firewall rules intact. The VPN service itself has direct network access. With the kill switch active, a blue split arrow indicates unacknowledged General exclusions. Selective mode and an inactive kill switch both show an amber warning. An observed IP only describes the verification request.
+
+### Acknowledge website exclusions
+
+Under **Settings → DNS and website exclusions → Website exclusions**, choose General, clear any search, review the full list and select **Acknowledge these website exclusions**. Choose **Save** and approve the administrator prompt. To undo, clear the checkbox and save again. Changing just the acknowledgement does not reconnect the VPN. Editing DNS or website rules while connected still requires **Save and reconnect**.
+
+The checkbox is off by default. With a managed connection and the kill switch active, the window and tray show a green split arrow for the acknowledged list. **Site bypass active** remains visible because those sites can still see your real IP. Selective mode and an inactive or unverified kill switch stay amber.
+
+The choice applies to this computer and survives restarts and upgrades. The manager compares a root-private fingerprint with the saved General list. Only the acknowledgement flag is added to status. Saving a changed General list or switching to Selective clears the previous approval. You can acknowledge the new list when saving it. DNS-only changes preserve the choice. The indicator reflects the saved profile and cannot verify the route of an individual website request.
 
 ## Network policy
 
@@ -115,7 +123,7 @@ Starting with 1.0.6, open **Settings → Check for updates** to query GitHub imm
 
 When upgrading from 1.0.5 or earlier with the VPN connected, the old firewall remains in place. AVM reports its kill switch as off until the new rules can be verified. With the tunnel online, turn the kill switch on in AVM to apply and verify the new policy. Check `avm status` before relying on it.
 
-At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.2.1. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
+At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.3.0. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 
