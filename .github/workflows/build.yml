@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
+    timeout-minutes: 15
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: ubuntu-24.04
@@ -15,6 +16,8 @@ jobs:
           python3 -m unittest -v
           sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
           bash build.sh
+      - name: Test Debian package upgrades
+        run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.3 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
@@ -54,6 +57,8 @@ jobs:
             echo "Upgrade from 1.0.3 through 1.0.5 and 1.0.6 preserved enrollment"
 
           fi
+      - name: Verify enrollment and network behaviour
+        run: |
           test "$(sudo stat -c '%a:%U' /var/lib/avm)" = 700:root
           sudo install -d -m 775 /var/lib/avm/.local/share/adguardvpn-cli
           sudo install -m 664 /dev/null /var/lib/avm/.local/share/adguardvpn-cli/adguardvpn-cli.conf
@@ -78,23 +83,29 @@ jobs:
           fi
           sudo unshare --net bash test-network.sh
           sudo bash test-split-dns.sh
+      - name: Check X11 windows
+        run: |
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
+      - name: Check compact Settings on Wayland
+        run: |
           # Test two independent launches on a short native Wayland output.
           (
             export XDG_RUNTIME_DIR=$(mktemp -d)
             export WAYLAND_DISPLAY=avm-test GDK_BACKEND=wayland
-            weston --backend=headless-backend.so --width=1280 --height=800 --socket=avm-test --idle-time=0 &
+            timeout -k 5 110 weston --backend=headless-backend.so --width=1280 --height=800 --socket=avm-test --idle-time=0 > "$XDG_RUNTIME_DIR/weston.log" 2>&1 &
             compositor=$!
-            trap 'kill "$compositor" || true' EXIT
+            trap 'kill "$compositor" || true; cat "$XDG_RUNTIME_DIR/weston.log"' EXIT
             for i in {1..50}; do
               if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
               sleep 0.1
             done
             test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-            timeout 45 dbus-run-session -- /usr/bin/avm --smoke --expect-compact
-            GTK_THEME=Adwaita:dark timeout 45 dbus-run-session -- /usr/bin/avm --login --smoke --expect-compact
+            timeout -k 5 45 dbus-run-session -- /usr/bin/avm --smoke --expect-compact
+            GTK_THEME=Adwaita:dark timeout -k 5 45 dbus-run-session -- /usr/bin/avm --login --smoke --expect-compact
           )
+      - name: Render dialogs and verify reinstall and removal
+        run: |
           sudo /usr/lib/avm/access allow
           timeout 45 xvfb-run -a /usr/bin/python3 -I tests/render_dialogs.py light
           GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a /usr/bin/python3 -I tests/render_dialogs.py dark
