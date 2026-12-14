@@ -622,6 +622,20 @@ class Window(Gtk.ApplicationWindow):
             editor.provider.set_active_id('9.9.9.9')
             assert editor.result()==dict(dns='9.9.9.9',system=False,mode='selective',
                                          general=['*.example.org'],selective=['example.net'])
+            editor.search.set_text('missing')
+            assert len(editor.model)==0
+            editor.mode.set_active_id('general')
+            assert len(editor.model)==1
+            editor.view.get_selection().select_path(Gtk.TreePath.new_from_indices([0]))
+            editor.remove()
+            assert editor.result()['general']==[]
+            editor.destroy()
+            editor=Editor(self,dict(sample,system=False,dns='1.1.1.1'))
+            editor.provider.set_active_id('system')
+            assert editor.result()==sample
+            editor.destroy()
+            editor=Editor(self,dict(sample,dns='9.9.9.9'))
+            assert editor.result()['dns']=='9.9.9.9'
             editor.destroy()
             theme=Gtk.IconTheme.get_default()
             assert self.network_choice()==('on','auto')

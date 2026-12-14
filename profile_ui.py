@@ -84,6 +84,7 @@ class Editor(Gtk.Dialog):
         self.message = note('')
         box.add(self.message)
         self.mode.connect('changed', self.refresh)
+        self.mode.connect('changed', lambda *_: self.search.set_text(''))
         self.search.connect('changed', self.refresh)
         add.connect('clicked', self.add_site)
         self.entry.connect('activate', self.add_site)
@@ -91,7 +92,11 @@ class Editor(Gtk.Dialog):
         if parent.info.get('mode') != 'offline' or parent.info.get('guard') is not False:
             self.message.set_text('View only. Disconnect to edit. Disconnecting allows regular internet access.')
             pages.get_nth_page(0).set_sensitive(False)
-            sites.set_sensitive(False)
+            self.entry.set_sensitive(False)
+            add.set_sensitive(False)
+            row.set_sensitive(False)
+            # Keep the list selector and search usable for inspection.
+            self.mode.set_tooltip_text('Preview either list. Saving requires disconnecting.')
             self.save.set_sensitive(False)
         else:
             self.message.set_text('Changes apply on your next connection.')
@@ -134,7 +139,10 @@ class Editor(Gtk.Dialog):
 
     def result(self):
         choice = self.provider.get_active_id()
-        dns = {'system': self.before['dns'], 'custom': self.address.get_text().strip()}.get(choice, choice)
+        # Preserve a pre-existing dormant upstream during a sites-only edit.
+        # Explicitly returning from VPN DNS restores the CLI default as well.
+        system_dns = self.before['dns'] if self.before['system'] else 'default'
+        dns = {'system': system_dns, 'custom': self.address.get_text().strip()}.get(choice, choice)
         if self.entry.get_text().strip():
             raise ValueError('Press Add or empty the domain field before saving.')
         data = profile.validate(dict(dns=dns, system=choice == 'system', mode=self.mode.get_active_id(),
