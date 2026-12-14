@@ -46,22 +46,41 @@ trap 'kill "$server" 2>/dev/null || true; ip netns del "$peer"' EXIT
 sleep .3
 kill -0 "$server"
 traffic() {
-python3 - "$@" <<'CLIENT'
-import sys,socket
-name,public,local=sys.argv[1:]
+runner=()
+if [[ "$1" = service ]]; then
+    runner=(systemd-run --quiet --pipe --wait --collect --slice=avm.slice -p "NetworkNamespacePath=/proc/$$/ns/net")
+fi
+"${runner[@]}" /usr/bin/python3 - "$@" "$(readlink /proc/self/ns/net)" <<'CLIENT'
+import sys,socket,os,subprocess,json
+name,public,local,net=sys.argv[1:]
+assert os.readlink('/proc/self/ns/net')==net
+def nft(*args):
+    return subprocess.check_output(['nft',*args])
+nft('add','table','inet','avm_test_counts')
+nft('add','chain','inet','avm_test_counts','out','{ type filter hook output priority 10; policy accept; }')
+def sent():
+    entries=json.loads(nft('-j','list','chain','inet','avm_test_counts','out'))['nftables']
+    return sum(x['counter']['packets'] for e in entries if 'rule' in e for x in e['rule']['expr'] if 'counter' in x)
+
 for addr,want in [('192.0.2.2',public),('2001:db8::2',public),('192.168.50.2',local)]:
     for port in (53,443):
         for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
             with socket.socket(socket.AF_INET6 if ':' in addr else socket.AF_INET,kind) as s:
-                s.settimeout(1)
+                nft('flush','chain','inet','avm_test_counts','out')
+                proto='tcp' if kind==socket.SOCK_STREAM else 'udp'
+                nft('add','rule','inet','avm_test_counts','out','ip6' if ':' in addr else 'ip','daddr',addr,proto,'dport',str(port),'counter')
+                s.settimeout(0.4 if want=='deny' else 2)
                 try:
                     s.connect((addr,port))
                     s.sendall(b'avm-probe')
                     received=s.recv(512)
-                except PermissionError:
+                except (PermissionError, TimeoutError):
+                    assert sent()==0,(name,addr,port,kind,"packet passed guard")
                     assert want=='deny',(name,addr,port,kind,'unexpected firewall denial')
                 else:
                     assert want=='allow' and received==b'avm-probe',(name,addr,port,kind,received)
+                    assert sent()>0,(name,addr,port,kind,'observer missing')
+nft('delete','table','inet','avm_test_counts')
 print('ROUTING',name,'global-v4-v6',public,'private-v4',local,'TCP+UDP 53+443')
 CLIENT
 }
@@ -131,6 +150,7 @@ echo 'Direct IPv4/IPv6 blocked after simulated tunnel loss, LAN reachable, recov
 blocked() { if probe "$1"; then echo "Unexpected access to $1"; exit 1; fi; }
 python3 -c 'import backend as b; b.guard(True,"off","off"); opts={}; assert b.guarded(network=opts); assert opts==dict(lan="off",tailscale="off"),opts'
 traffic lan-off deny deny
+traffic service allow allow
 blocked 192.168.50.2
 blocked 192.0.2.2
 # Force actual NS/NA exchange with LAN disabled. Echo remains blocked.
