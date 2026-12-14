@@ -137,6 +137,32 @@ with tempfile.TemporaryDirectory() as folder, patch.object(b,'ROOT',Path(folder)
         raise AssertionError('Expected failed restart')
 assert b.guarded()
 print('Live firewall retained during simulated location switch failure')
+# Real nftables on the wired link. Model a profile save with both tunnel
+# starts failing. Neither stop nor the recovery path may open direct traffic.
+from test_vpn_profile import BASE, EDIT
+def fail_start(*args,**kwargs):
+    if args[:1]==('systemctl',) and args[-1]==b.UNIT:
+        assert b.guarded()
+        if args[1]=='show':
+            return 'inactive'
+        for target in ('192.0.2.2','2001:db8::2'):
+            assert subprocess.run(['ping','-c','1','-W','1',target],stdout=subprocess.DEVNULL).returncode==1
+        if args[1]=='start':
+            raise RuntimeError('simulated start failure')
+        assert args[1]=='stop'
+        return ''
+    return real_run(*args,**kwargs)
+with tempfile.TemporaryDirectory() as folder, patch.object(b,'ROOT',Path(folder)), patch.object(b,'tunnel_key',return_value=('1','2')), patch.object(b,'session',return_value=['1','2','3']), patch.object(b,'run',side_effect=fail_start), patch.object(b,'read_profile',return_value=BASE), patch.object(b.vpn_profile,'save') as saved:
+    (b.ROOT/'city').write_text('Toronto')
+    try:
+        b.apply_connected(dict(before=BASE,after=EDIT,guard=True))
+    except RuntimeError as error:
+        assert 'Recovery unconfirmed' in str(error),error
+    else:
+        raise AssertionError('Expected failed recovery')
+    assert saved.call_count==2
+    assert b.guarded()
+print('Guard blocked direct IPv4 and IPv6 through simulated profile reconnect and recovery failure')
 PY
 if probe 192.0.2.2; then echo "Unexpected direct connection after failed switch"; exit 1; fi
 nft delete table inet avm_guard

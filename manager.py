@@ -55,6 +55,8 @@ gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 
 def helper(action, *args):
+    if action == 'profile-read':
+        return ['/usr/bin/pkexec','/usr/lib/avm/profile-view']
     if action in ('allow','revoke'):
         return ['/usr/bin/pkexec','/usr/lib/avm/access',action]
     if action in ('watch','status','off','locations'):
@@ -175,7 +177,8 @@ class Window(Gtk.ApplicationWindow):
         box.add(Gtk.Separator())
         import profile_ui
         self.profile_button=Gtk.Button(label='DNS and website exclusions…')
-        self.profile_button.connect('clicked',lambda *_: profile_ui.open_editor(self,helper,worker))
+        self.profiles=profile_ui.Controller(self,helper,worker)
+        self.profile_button.connect('clicked',self.profiles.open)
         box.add(self.profile_button)
         self.logout=Gtk.Button(label='Sign out')
         self.logout.connect('clicked',lambda *_: self.execute('logout'))
@@ -232,6 +235,7 @@ class Window(Gtk.ApplicationWindow):
             GLib.idle_add(self.smoke,app)
         elif prefs:
             worker(self.watch)
+            self.profiles.preload()
         else:
             self.auto=False
             self.setup_page()
@@ -637,6 +641,19 @@ class Window(Gtk.ApplicationWindow):
             editor=Editor(self,dict(sample,dns='9.9.9.9'))
             assert editor.result()['dns']=='9.9.9.9'
             editor.destroy()
+            assert helper('profile-read')==['/usr/bin/pkexec','/usr/lib/avm/profile-view']
+            assert helper('profile-apply')[1]=='/usr/lib/avm/backend'
+            old_info=self.info
+            self.info=dict(mode='online',guard=True)
+            editor=Editor(self,sample)
+            assert editor.save.get_sensitive() and editor.save.get_label()=='Save and reconnect'
+            assert editor.provider.get_sensitive()
+            editor.destroy()
+            self.info=old_info
+            self.profiles.finish(self.profiles.generation,'preload',sample,None)
+            assert self.profiles.cache==sample
+            self.profiles.reset()
+            assert self.profiles.cache is None
             theme=Gtk.IconTheme.get_default()
             assert self.network_choice()==('on','auto')
             assert helper('network','Toronto','on','off','auto')[1]=='/usr/lib/avm/control'
@@ -976,7 +993,8 @@ class Window(Gtk.ApplicationWindow):
         dialog.format_secondary_text(
             'Allow programs running as your active local account to monitor, connect, '
             'disconnect and change the kill switch for this computer. This includes '
-            'turning protection off. Installation, updates and account actions still '
+            'turning protection off and viewing DNS and website lists. Saving DNS or '
+            'website changes, installation, updates and account actions still '
             'require administrator authorization. Restart AdGuard VPN Manager after a change.')
         dialog.add_button('Cancel',Gtk.ResponseType.CANCEL)
         dialog.add_button('Revoke',1)
@@ -1069,6 +1087,8 @@ class Window(Gtk.ApplicationWindow):
     def show_state(self,info):
         if self.busy or info.get('started',self.last_command)<self.last_command:
             return
+        if info['mode'] in ('login','install','external') and self.info.get('mode')!=info['mode']:
+            self.profiles.reset()
         self.info=info.copy()
         self.info.pop("started",None)
         mode=info['mode']
@@ -1219,6 +1239,7 @@ class Window(Gtk.ApplicationWindow):
                 or (self.kill.get_active() and not info.get('guard'))):
             self.present()
         if action in ('allow','revoke'):
+            self.profiles.reset()
             self.detail.set_text(error or 'Permission saved. Quit from the tray and reopen AdGuard VPN Manager.')
             dialog=Gtk.MessageDialog(transient_for=self,modal=True,
                 buttons=Gtk.ButtonsType.CLOSE,text='Permission change failed' if error else 'Permission saved')

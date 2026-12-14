@@ -21,4 +21,14 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/avm/upgrade.py</annotate>
   </action>
+  <action id="io.github.squijello.avm.view">
+    <description>View VPN DNS and website exclusions</description>
+    <message>Authorization is required to view VPN DNS and website exclusions</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/avm/profile-view</annotate>
+  </action>
 </policyconfig>

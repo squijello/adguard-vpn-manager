@@ -1,5 +1,8 @@
 """Desktop editor. Only explicit Save sends a mutation to the backend."""
 import json
+import os
+from pathlib import Path
+import time
 import subprocess as sp
 
 from gi.repository import Gtk, GLib
@@ -89,14 +92,18 @@ class Editor(Gtk.Dialog):
         add.connect('clicked', self.add_site)
         self.entry.connect('activate', self.add_site)
         self.mode.set_active_id(before['mode'])
-        if parent.info.get('mode') != 'offline' or parent.info.get('guard') is not False:
-            self.message.set_text('View only. Disconnect to edit. Disconnecting allows regular internet access.')
+        self.online = parent.info.get('mode') == 'online'
+        if self.online:
+            self.message.set_text('Saving will reconnect the VPN with the kill switch active.')
+            self.save.set_label('Save and reconnect')
+        elif parent.info.get('mode') != 'offline' or parent.info.get('guard') is not False:
+            self.message.set_text('View only. Wait for a stable connection or a verified disconnect.')
             pages.get_nth_page(0).set_sensitive(False)
             self.entry.set_sensitive(False)
             add.set_sensitive(False)
             row.set_sensitive(False)
             # Keep the list selector and search usable for inspection.
-            self.mode.set_tooltip_text('Preview either list. Saving requires disconnecting.')
+            self.mode.set_tooltip_text('Preview either list.')
             self.save.set_sensitive(False)
         else:
             self.message.set_text('Changes apply on your next connection.')
@@ -152,38 +159,111 @@ class Editor(Gtk.Dialog):
         return data
 
 
-def open_editor(parent, helper, worker):
-    def request(payload=None):
-        error = None
+def enrolled():
+    """Preflight without prompting. pkexec independently checks the actual viewer."""
+    start = Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]
+    subject = f'{os.getpid()},{start},{os.getuid()}'
+    return sp.run(['/usr/bin/pkcheck', '--action-id', 'io.github.squijello.avm.view',
+                   '--process', subject, '--detail', 'program', '/usr/lib/avm/profile-view'],
+                  capture_output=True, timeout=5).returncode == 0
+
+
+class Controller:
+    def __init__(self, parent, helper, worker):
+        self.parent, self.helper, self.worker = parent, helper, worker
+        self.generation = 0
+        self.reset()
+
+    def reset(self):
+        self.generation += 1
+        self.parent.profile_button.set_label('DNS and website exclusions…')
+        self.parent.profile_button.set_sensitive(True)
+        self.cache = None
+        self.authorized = False
+        self.loading = self.waiting = False
+        self.stamp = 0
+
+    def preload(self):
+        if not self.loading:
+            self.loading = True
+            self.worker(self.request, self.generation, 'preload')
+
+    def open(self, *_):
+        if self.parent.busy:
+            return
+        if self.cache is not None and time.monotonic() - self.stamp < 300:
+            self.edit(self.cache)
+            return
+        self.waiting = True
+        self.parent.profile_button.set_sensitive(False)
+        self.parent.profile_button.set_label('Reading settings…')
+        if not self.loading:
+            self.loading = True
+            self.worker(self.request, self.generation, 'profile-read')
+
+    def request(self, generation, action, payload=None):
+        error = data = None
         try:
-            proc = sp.run(helper('profile-save' if payload else 'profile-read'),
-                          input=json.dumps(payload) if payload else '', text=True,
-                          capture_output=True, timeout=150)
+            if action == 'preload' and not enrolled():
+                GLib.idle_add(self.finish, generation, action, None, None)
+                return
+            command = self.helper('profile-read' if action == 'preload' else action)
+            proc = sp.run(command, input=json.dumps(payload) if payload else '',
+                          text=True, capture_output=True, timeout=1200 if payload else 150)
             if proc.returncode:
                 error = profile.failure(proc.returncode, proc.stderr)
                 raise RuntimeError()
             data = profile.validate(json.loads(proc.stdout))
             if payload and data != payload['after']:
+                data = None
                 raise RuntimeError()
         except sp.TimeoutExpired:
-            error = 'The settings helper timed out.'
-            data = None
-        except (OSError, ValueError, RuntimeError):
-            data = None
+            error = 'The settings helper timed out. Check status before retrying.'
+        except (OSError, ValueError, RuntimeError, IndexError):
             error = error or 'Invalid response from the settings helper.'
-        GLib.idle_add(finish, data, bool(payload), error)
+        GLib.idle_add(self.finish, generation, action, data, error)
 
-    def finish(data, saving, error):
-        parent.profile_button.set_label('DNS and website exclusions…')
-        parent.profile_button.set_sensitive(True)
-        if saving or data is None:
-            text = ('Settings saved and verified. Connect to test them.' if data else
-                    'Save unconfirmed. ' + error if saving else error)
-            dialog = Gtk.MessageDialog(transient_for=parent, modal=True, text=text, buttons=Gtk.ButtonsType.OK)
-            dialog.run()
-            dialog.destroy()
+    def finish(self, generation, action, data, error):
+        if generation != self.generation:
             return
+        parent = self.parent
+        self.loading = False
+        saving = action in ('profile-save', 'profile-apply')
+        if action == 'preload' and data is None and self.waiting:
+            self.open()
+            return
+        if saving:
+            parent.busy = False
+            parent.panel.set_sensitive(True)
+            parent.quit_item.set_sensitive(True)
+            parent.last_command = time.monotonic_ns()
+            parent.detail.set_text('Refreshing VPN status…')
+        parent.profile_button.set_sensitive(True)
+        parent.profile_button.set_label('DNS and website exclusions…')
+        if action == 'preload' and data is not None:
+            self.authorized = True
+        if data is not None and self.authorized:
+            self.cache = data
+            self.stamp = time.monotonic()
+        if not saving and not self.waiting:
+            return
+        self.waiting = False
+        if data is not None and not saving:
+            self.edit(data)
+            return
+        if data is None:
+            self.reset()
+        text = error or ('VPN reconnected. Settings and tunnel verified.' if action == 'profile-apply'
+                         else 'Settings saved and verified. Connect to test them.')
+        dialog = Gtk.MessageDialog(transient_for=parent, modal=True, text=text, buttons=Gtk.ButtonsType.OK)
+        dialog.run()
+        dialog.destroy()
+
+    def edit(self, data):
+        parent = self.parent
         dialog = Editor(parent, data)
+        if data is self.cache:
+            dialog.message.set_text('Last verified settings. ' + dialog.message.get_text())
         dialog.show_all()
         while dialog.run() == Gtk.ResponseType.OK:
             try:
@@ -191,14 +271,25 @@ def open_editor(parent, helper, worker):
             except ValueError as error:
                 dialog.message.set_text(str(error))
                 continue
+            if after == data:
+                break
             if after['mode'] == 'selective' and not confirm(dialog, 'Almost all traffic may leave outside the VPN, even with the kill switch on. Use Selective mode?'):
                 continue
-            parent.profile_button.set_sensitive(False)
+            if parent.busy or parent.info.get('mode') != ('online' if dialog.online else 'offline'):
+                dialog.message.set_text('Connection changed. Reopen settings.')
+                continue
+            action = 'profile-apply' if dialog.online else 'profile-save'
+            payload = dict(before=data, after=after, guard=parent.info.get('guard'),
+                           lan=parent.network[0], tailscale=parent.network[1])
+            if dialog.online:
+                parent.title_label.set_text('Applying VPN settings…')
+                parent.icon.set_from_icon_name(parent.get_icon_name()+'-alert',Gtk.IconSize.DIALOG)
+                parent.tray.set_icon_full(parent.get_icon_name()+'-alert','Applying VPN settings…')
+            parent.busy = True
+            parent.panel.set_sensitive(False)
+            parent.quit_item.set_sensitive(False)
             parent.profile_button.set_label('Saving settings…')
-            worker(request, dict(before=data, after=after))
+            parent.detail.set_text('Applying settings and reconnecting…' if dialog.online else 'Saving settings…')
+            self.worker(self.request, self.generation, action, payload)
             break
         dialog.destroy()
-
-    parent.profile_button.set_sensitive(False)
-    parent.profile_button.set_label('Reading settings…')
-    worker(request)

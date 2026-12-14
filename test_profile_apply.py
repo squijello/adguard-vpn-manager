@@ -1,0 +1,111 @@
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch, call
+import xml.etree.ElementTree as ET
+
+import access
+import backend as b
+import profile_view
+import control
+from test_vpn_profile import BASE, EDIT
+
+
+class Permissions(unittest.TestCase):
+    def test_viewer(self):
+        self.assertEqual(profile_view.view([]), ['/usr/lib/avm/backend','profile-read'])
+        for arg in ('profile-save','profile-apply','profile-read','on','off','logout','--help',''):
+            with self.assertRaises(ValueError):
+                profile_view.view([arg])
+            if arg.startswith('profile-'):
+                with self.assertRaises(ValueError):
+                    control.validated([arg])
+
+    def test_view_policy(self):
+        action = ET.parse('io.github.squijello.avm.policy').find("action[@id='io.github.squijello.avm.view']")
+        self.assertEqual(action.find('annotate').text,'/usr/lib/avm/profile-view')
+        harness = 'let check;let polkit={addRule:f=>check=f,Result:{YES:1}};'
+        tests = """
+        let subject={local:true,active:true,user:'desktop'};
+        let viewer={id:'io.github.squijello.avm.view',lookup:k=>k==='program'?'/usr/lib/avm/profile-view':null};
+        if(check(viewer,subject)!==1)process.exit(1);
+        for(let patch of [{user:'other'},{local:false},{active:false}])
+            if(check(viewer,{...subject,...patch}))process.exit(2);
+        for(let path of ['backend','control','access','upgrade.py'])
+            if(check({...viewer,lookup:()=>'/usr/lib/avm/'+path},subject))process.exit(3);
+        if(check({...viewer,id:'io.github.squijello.avm.control'},subject))process.exit(4);
+        """
+        subprocess.run(['node','-e',harness+access.policy('desktop')+tests],check=True)
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root=Path(folder.name)
+        (self.root/'city').write_text('Toronto\n')
+        self.enterContext(patch.object(b,'ROOT',self.root))
+        self.enterContext(patch.object(b,'session',side_effect=lambda x:x))
+        self.key=self.enterContext(patch.object(b,'tunnel_key',side_effect=['old','old','new']))
+        self.guard=self.enterContext(patch.object(b,'guard'))
+        self.guarded=self.enterContext(patch.object(b,'guarded',return_value=True))
+        self.has=self.enterContext(patch.object(b,'has_guard_table',return_value=True))
+        self.verify=self.enterContext(patch.object(b,'verify_connection',return_value={'mode':'online'}))
+        self.current=BASE
+        self.read=self.enterContext(patch.object(b,'read_profile',side_effect=lambda:self.current))
+        def save(root, cli, old, new, snapshot):
+            self.assertEqual(old,self.current)
+            self.current=new
+        self.save=self.enterContext(patch.object(b.vpn_profile,'save',side_effect=save))
+        self.run=self.enterContext(patch.object(b,'run',return_value='inactive'))
+        self.request=dict(before=BASE,after=EDIT,guard=True,lan='on',tailscale='auto')
+
+    def test_success(self):
+        self.assertEqual(b.apply_connected(self.request),EDIT)
+        self.guard.assert_not_called()
+        self.assertEqual((self.root/'city').read_text(),'Toronto\n')
+        self.assertEqual(self.current,EDIT)
+        self.verify.assert_called_once()
+        self.assertGreaterEqual(self.guarded.call_count,5)
+
+    def test_temporary_guard(self):
+        self.has.return_value=False
+        b.apply_connected(dict(self.request,guard=False))
+        self.assertEqual(self.guard.call_args_list,[call(True,'on','auto'),call(False)])
+
+    def test_bad_firewall(self):
+        self.guarded.return_value=False
+        with self.assertRaisesRegex(RuntimeError,'kill switch'):
+            b.apply_connected(self.request)
+        self.save.assert_not_called()
+        self.run.assert_called_once_with('nft','list','tables')
+
+    def test_drift(self):
+        self.current=EDIT
+        with self.assertRaisesRegex(RuntimeError,'Profile changed'):
+            b.apply_connected(self.request)
+        self.save.assert_not_called()
+        self.guard.assert_not_called()
+
+    def test_failed_probe_rolls_back(self):
+        self.verify.side_effect=[RuntimeError('probe failed'),{'mode':'online'}]
+        with self.assertRaisesRegex(RuntimeError,'tunnel restored'):
+            b.apply_connected(self.request)
+        self.assertEqual(self.current,BASE)
+        self.assertEqual(self.save.call_count,2)
+        self.guard.assert_not_called()
+
+    def test_failed_recovery_keeps_guard(self):
+        self.has.return_value=False
+        self.verify.side_effect=RuntimeError('probe failed')
+        with self.assertRaisesRegex(RuntimeError,'Recovery unconfirmed'):
+            b.apply_connected(dict(self.request,guard=False))
+        self.guard.assert_called_once_with(True,'on','auto')
+        self.run.assert_called_with('systemctl','stop',b.UNIT,timeout=75,check=False)
+        self.assertEqual(self.current,BASE)
+
+    def test_bad_selector(self):
+        with self.assertRaises(ValueError):
+            b.apply_connected(dict(self.request,after=dict(EDIT,selective=[])))
+        self.run.assert_not_called()

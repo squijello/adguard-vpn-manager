@@ -484,7 +484,7 @@ def public_ip():
 
 def profile_cli(*args):
     try:
-        timeout = 45 if args in vpn_profile.READ_STEPS else 10
+        timeout = 45
         return run(CLI, *args, data='', timeout=timeout)
     except sp.TimeoutExpired:
         step = vpn_profile.READ_STEPS.get(args)
@@ -510,7 +510,81 @@ def read_profile(config=None):
         return vpn_profile.read(collect)
 
 
+def require_guard():
+    if not guarded():
+        raise RuntimeError('Cannot verify the kill switch. Check firewall status before browsing.')
+
+
+def stop_for_edit():
+    require_guard()
+    run('systemctl', 'stop', UNIT, timeout=75)
+    if (Path('/sys/class/net/tun0').exists() or
+            run('systemctl', 'show', '-p', 'ActiveState', '--value', UNIT) != 'inactive'):
+        raise RuntimeError('Tunnel did not stop.')
+    require_guard()
+
+
+def restart_profile(previous):
+    require_guard()
+    run('systemctl', 'start', UNIT, timeout=65)
+    verify_connection()
+    current = tunnel_key()
+    if not current or session(current) == previous:
+        raise RuntimeError('Could not verify a new session.')
+    require_guard()
+
+
+def apply_connected(request):
+    # Called only by the administrator helper under both foreground locks.
+    old = vpn_profile.validate(request['before'])
+    new = vpn_profile.validate(request['after'])
+    if new['mode'] == 'selective' and not new['selective']:
+        raise ValueError('Add a website before using Selective mode.')
+    key = tunnel_key()
+    if not key or 'table inet adguard_killswitch' in run('nft','list','tables').splitlines():
+        raise RuntimeError('Connection changed. Reopen settings.')
+    previous = session(key)
+    location((ROOT/'city').read_text().strip())
+    if old != read_profile() or vpn_profile.expected(ROOT) not in (None, old):
+        raise RuntimeError('Profile changed. Reopen settings.')
+    if old == new:
+        return old
+    temporary = not has_guard_table()
+    if request.get('guard') is not (not temporary):
+        raise RuntimeError('Connection changed. Reopen settings.')
+    if temporary:
+        guard(True, request['lan'], request['tailscale'])
+    require_guard()
+    if tunnel_key() != key or session(key) != previous:
+        raise RuntimeError('Connection changed. Reopen settings.')
+    committed = False
+    try:
+        stop_for_edit()
+        vpn_profile.save(ROOT, profile_cli, old, new, read_profile)
+        committed = True
+        restart_profile(previous)
+    except Exception:
+        try:
+            stop_for_edit()
+            if committed:
+                vpn_profile.save(ROOT, profile_cli, new, old, read_profile)
+            if read_profile() != old or vpn_profile.expected(ROOT) not in (None, old):
+                raise RuntimeError('Previous settings could not be verified.')
+            restart_profile(previous)
+        except Exception:
+            # Do not leave an unverified tunnel available via the tun0 exception.
+            run('systemctl','stop',UNIT,timeout=75,check=False)
+            require_guard()
+            raise RuntimeError('Recovery unconfirmed. Kill switch retained. Check VPN status.') from None
+        raise RuntimeError('Apply failed. Previous settings and tunnel restored. Kill switch retained.') from None
+    if temporary:
+        guard(False)
+    return new
+
+
 def edit_profile(action, request):
+    if action == 'profile-apply':
+        return apply_connected(request)
     if action == 'profile-read':
         return read_profile()
     tables = run('nft', 'list', 'tables').splitlines()
@@ -680,7 +754,7 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
                 raise RuntimeError('Another VPN command is running. No change was made.')
             print(json.dumps(edit_profile(action, None)))
         return
-    if action == 'profile-save':
+    if action in ('profile-save', 'profile-apply'):
         raw = sys.stdin.buffer.read(vpn_profile.LIMIT + 1)
         if len(raw) > vpn_profile.LIMIT:
             raise ValueError('Profile too large.')

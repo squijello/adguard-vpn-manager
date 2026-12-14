@@ -1,10 +1,10 @@
-# AVM 1.1.0 RC1 live checks
+# AVM 1.1.0 RC3 live checks
 
 Use a local session on a noncritical machine. Leave the laptop on stable until these pass. This is a test package. An intentional disconnect permits direct traffic. Pause private activity and background sync before any disconnect or bypass test. Keep the kill switch enabled for all connections. Do not share home addresses, private domains or account details.
 
 ## Baseline
 
-1. Quit the old tray application, install RC1, reopen AVM. Confirm the existing location, local network and Tailscale choices. Inspect **Settings → DNS and website exclusions**. Opening and saving use administrator approval. Viewing should work while connected. To edit, disconnect intentionally. Record both lists and the original DNS setting locally.
+1. Quit the old tray application, install RC3, reopen AVM. Confirm the existing location, local network and Tailscale choices. Inspect **Settings → DNS and website exclusions**. Choose Passwordless controls → Allow again to opt into background viewing, then restart the interface. Saving still requires administrator approval. Confirm that cancelling approval leaves the tunnel and settings unchanged. Record both lists and the original DNS setting locally.
 2. Start with System DNS, General and no exclusions on a clean test profile. Do not clear an existing personal list. Connect and check the shield, tunnel, DNS link and a known fully qualified tailnet hostname. Repeat these checks at each step. Use a real known local name if you depend on one.
 
 ```sh
@@ -19,7 +19,7 @@ resolvectl --cache=no query example.org
 
 ## DNS
 
-1. Disconnect, choose **AdGuard VPN default**, save, reopen to verify, then connect. Repeat the baseline. Public queries must no longer reach the LAN router outside the tunnel. The tailnet name must still resolve over Tailscale. Stop on an unexpected result.
+1. While connected, choose **AdGuard VPN default** and use **Save and reconnect**. Check that the guard stays on, the location preference persists and the tunnel comes back. Reopen to verify. Repeat the baseline. Public queries must no longer reach the LAN router outside the tunnel. The tailnet name must still resolve over Tailscale. Stop on an unexpected result.
 2. Test one provider at a time, including a custom endpoint. Verify it independently using the provider's diagnostic page or a controlled resolver. Test a location switch, sleep and resume and reboot. Check DNS after each disconnect for restoration. The CLI controls DNS changes. Encrypted browser DNS may override system choices.
 3. Reset to **System DNS**. Confirm the original resolver is back. Keep a record of the CLI version with the test results.
 

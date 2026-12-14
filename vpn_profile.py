@@ -71,7 +71,11 @@ def failure(code, stderr):
         return 'Authorization was unavailable or denied.'
     # Only relay fixed diagnostics. CLI stderr can contain private domains.
     for line in stderr.splitlines():
-        if line in ('Disconnect before saving settings.',
+        if line in ('Connection changed. Reopen settings.',
+                    'Cannot verify the kill switch. Check firewall status before browsing.',
+                    'Apply failed. Previous settings and tunnel restored. Kill switch retained.',
+                    'Recovery unconfirmed. Kill switch retained. Check VPN status.',
+                    'Disconnect before saving settings.',
                     'Profile changed. Reopen settings.',
                     'Rollback unverified. Check both lists and DNS before reconnecting.',
                     'Save failed. Previous CLI settings restored.',

@@ -12,8 +12,10 @@ RULES = Path('/etc/polkit-1/rules.d')
 
 def policy(user):
     return '''polkit.addRule(function(action, subject) {
-    if (action.id === "io.github.squijello.avm.control" &&
-        action.lookup("program") === "/usr/lib/avm/control" &&
+    if (((action.id === "io.github.squijello.avm.control" &&
+          action.lookup("program") === "/usr/lib/avm/control") ||
+         (action.id === "io.github.squijello.avm.view" &&
+          action.lookup("program") === "/usr/lib/avm/profile-view")) &&
         subject.local && subject.active && subject.user === %s) {
         return polkit.Result.YES;
     }
