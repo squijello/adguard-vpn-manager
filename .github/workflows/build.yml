@@ -120,6 +120,58 @@ jobs:
           python3 -c 'import json,sys; state=json.load(sys.stdin); print(state["mode"]); assert state["mode"]=="login"' <<< "$response"
           runuser -u runner -- /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import cli_trust; assert cli_trust.preflight()=="ready"'
           /usr/local/bin/adguardvpn-cli --version
+          # Disposable runner profile, before sign-in. Do not connect or use credentials.
+          export HOME=/var/lib/avm XDG_DATA_HOME=/var/lib/avm/.local/share
+          cd "$HOME"
+          python3 -I - <<'PROBE'
+          import subprocess as sp, sys, runpy, re
+          sys.path.insert(0,'/usr/lib/avm')
+          avm=runpy.run_path('/usr/lib/avm/backend')
+          def probe(*args):
+              try:
+                  p=sp.run(['/usr/local/bin/adguardvpn-cli',*args],input='',text=True,
+                           stdout=sp.PIPE,stderr=sp.STDOUT,timeout=20,env=avm['ENV'])
+              except sp.TimeoutExpired:
+                  print('PROFILE',*args,'timeout')
+                  return ''
+              result=re.sub(r'\x1b\[[0-9;]*m','',p.stdout)
+              lines=result.splitlines()
+              if args==('config','show'):
+                  lines=[l for l in lines if 'dns' in l.lower() or 'mode' in l.lower()]
+              print('PROFILE',*args,'exit',p.returncode,' | '.join(lines)[:500])
+              return result
+          probe('config','show')
+          for value in ('94.140.14.14','94.140.14.140','94.140.14.15','1.1.1.1','9.9.9.9',
+                        'https://dns.adguard-dns.com/dns-query','tls://dns.adguard-dns.com',
+                        '2001:db8::53','192.0.2.53'):
+              probe('config','set-dns',value)
+              probe('config','show')
+          probe('config','set-change-system-dns','on')
+          probe('config','show')
+          def site(*args):
+              return probe('site-exclusions',*args)
+          site('mode')
+          for mode,domain in [('general','example.org'),('selective','example.net')]:
+              site('mode',mode)
+              site('mode')
+              site('add',domain)
+              site('add','*.sub.'+domain)
+              site('show')
+          site('mode','general')
+          site('show')
+          print('PROFILE applying unmodified AVM configuration')
+          avm['configure_profile']()
+          probe('config','show')
+          for mode,domain in [('general','example.org'),('selective','example.net')]:
+              site('mode',mode)
+              site('show')
+              site('remove',domain)
+              site('show')
+              site('clear')
+              site('show')
+          site('mode','general')
+          print('PROFILE completed')
+          PROBE
           apt-get remove -y adguard-vpn-manager
           test ! -e /usr/bin/avm
           test -x /usr/local/bin/adguardvpn-cli

@@ -18,6 +18,54 @@ ip -n "$peer" -6 addr add 2001:db8::2/64 dev remote nodad
 probe() { ping -q -c 1 -W 1 "$1" >/dev/null; }
 probe 192.0.2.2
 probe 2001:db8::2
+# All targets belong to the isolated peer. No real tunnel or external routes.
+ip netns exec "$peer" python3 -u - <<'SERVER' &
+import socket,selectors
+sel=selectors.DefaultSelector()
+for family,addr in ((socket.AF_INET,'192.0.2.2'),(socket.AF_INET,'192.168.50.2'),(socket.AF_INET6,'2001:db8::2')):
+    for port,kind in ((53,1),(53,2),(443,1),(443,2)):
+        s=socket.socket(family,kind)
+        if family==socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
+        s.bind((addr,port))
+        if kind==1:
+            s.listen()
+        sel.register(s,selectors.EVENT_READ,kind)
+while True:
+    for k,_ in sel.select():
+        if k.data==1:
+            c,_=k.fileobj.accept()
+            with c:
+                c.sendall(c.recv(512))
+        else:
+            msg,remote=k.fileobj.recvfrom(512)
+            k.fileobj.sendto(msg,remote)
+SERVER
+server=$!
+trap 'kill "$server" 2>/dev/null || true; ip netns del "$peer"' EXIT
+sleep .3
+kill -0 "$server"
+traffic() {
+python3 - "$@" <<'CLIENT'
+import sys,socket
+name,public,local=sys.argv[1:]
+for addr,want in [('192.0.2.2',public),('2001:db8::2',public),('192.168.50.2',local)]:
+    for port in (53,443):
+        for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
+            with socket.socket(socket.AF_INET6 if ':' in addr else socket.AF_INET,kind) as s:
+                s.settimeout(1)
+                try:
+                    s.connect((addr,port))
+                    s.sendall(b'avm-probe')
+                    received=s.recv(512)
+                except PermissionError:
+                    assert want=='deny',(name,addr,port,kind,'unexpected firewall denial')
+                else:
+                    assert want=='allow' and received==b'avm-probe',(name,addr,port,kind,received)
+print('ROUTING',name,'global-v4-v6',public,'private-v4',local,'TCP+UDP 53+443')
+CLIENT
+}
+traffic baseline allow allow
 python3 -c "import backend as b; b.save_guard_options('on','auto'); print(b.rules(''))" | nft -f -
 python3 -c 'import backend; assert backend.guarded()'
 nft add rule inet avm_guard output ip daddr 192.0.2.2 accept
@@ -27,15 +75,19 @@ nft flush chain inet avm_guard output
 python3 -c 'import backend as b; assert not b.guarded()'
 python3 -c 'import backend as b; b.guard(True)'
 echo 'Extra accept and missing rules rejected'
+traffic guarded-wired deny allow
 probe 192.168.50.2
 ip link set wired down
 ip link set wired name tun0
 ip link set tun0 up
+ip -6 addr replace 2001:db8::1/64 dev tun0 nodad
+traffic simulated-tunnel allow allow
 probe 192.0.2.2
 ip link set tun0 down
 ip link set tun0 name wired
 ip link set wired up
 ip -6 addr replace 2001:db8::1/64 dev wired nodad
+traffic tunnel-loss deny allow
 probe 192.168.50.2
 for address in 192.0.2.2 2001:db8::2; do
     if probe "$address"; then echo "Unexpected direct route to $address"; exit 1; fi
@@ -78,6 +130,7 @@ echo 'Direct IPv4/IPv6 blocked after simulated tunnel loss, LAN reachable, recov
 # Exercise LAN and simulated overlay exceptions with actual nftables packets.
 blocked() { if probe "$1"; then echo "Unexpected access to $1"; exit 1; fi; }
 python3 -c 'import backend as b; b.guard(True,"off","off"); opts={}; assert b.guarded(network=opts); assert opts==dict(lan="off",tailscale="off"),opts'
+traffic lan-off deny deny
 blocked 192.168.50.2
 blocked 192.0.2.2
 # Force actual NS/NA exchange with LAN disabled. Echo remains blocked.
@@ -142,15 +195,20 @@ assert b.guarded(network=opts,refresh=True)
 assert opts==dict(lan='off',tailscale='auto'),opts
 PY
 }
+ip -6 addr replace 2001:db8::1/64 dev tailscale0 nodad
 refresh_tail initial
+traffic overlay-inactive deny deny
 blocked 192.0.2.2
 refresh_tail active
+traffic overlay-active allow allow
 probe 192.0.2.2
 rmdir "/sys/fs/cgroup/$group"
 mkdir "/sys/fs/cgroup/$group"
 refresh_tail active
+traffic overlay-active allow allow
 probe 192.0.2.2
 refresh_tail inactive
+traffic overlay-stopped deny deny
 blocked 192.0.2.2
 rmdir "/sys/fs/cgroup/$group" "/sys/fs/cgroup/${group%/*}"
 nft delete table inet avm_guard
