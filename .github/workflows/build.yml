@@ -56,6 +56,7 @@ jobs:
             '
           fi
           sudo unshare --net bash test-network.sh
+          sudo bash test-split-dns.sh
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
           sudo /usr/lib/avm/access allow
@@ -169,6 +170,21 @@ jobs:
               site('show')
               site('clear')
               site('show')
+          site('mode','general')
+          probe('config','set-dns','default')
+          reset=probe('config','show')
+          print('EXTRA default restored', 'DNS upstream: Default' in reset)
+          for mode,other in [('selective','general'),('general','selective')]:
+              site('mode',other)
+              site('add','--for-mode',mode,'example.org','*.example.org')
+              listing=site('show','--for-mode',mode)
+              active=site('show')
+              print('EXTRA isolated',mode,'example.org' in listing and '*.example.org' in listing and 'example.org' not in active)
+              site('remove','--for-mode',mode,'example.org')
+              listing=site('show','--for-mode',mode)
+              print('EXTRA wildcard retained',mode,'*.example.org' in listing and 'example.org' not in listing.splitlines())
+              site('clear','--for-mode',mode)
+              print('EXTRA cleared',mode,'example.org' not in site('show','--for-mode',mode))
           site('mode','general')
           print('PROFILE completed')
           PROBE
