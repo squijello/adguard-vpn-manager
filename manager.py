@@ -137,7 +137,12 @@ class Window(Gtk.ApplicationWindow):
         self.panel.add(settings)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
         box.set_margin_top(10)
-        settings.add(box)
+        self.settings_view=Gtk.ScrolledWindow()
+        self.settings_view.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        self.settings_view.set_propagate_natural_height(True)
+        self.settings_view.add(box)
+        settings.add(self.settings_view)
+        settings.connect('notify::expanded',self.fit_settings,box)
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
         self.catalog=[]
         self.loading=False
@@ -240,6 +245,31 @@ class Window(Gtk.ApplicationWindow):
         else:
             self.auto=False
             self.setup_page()
+
+    def fit_settings(self,settings,_,box):
+        window=self.get_window()
+        if not settings.get_expanded() or not window:
+            return
+        monitor=self.get_display().get_monitor_at_window(window)
+        if not monitor:
+            return
+        # The frame still has its collapsed size here, including the title bar.
+        frame=window.get_frame_extents()
+        area=monitor.get_workarea()
+        margin=8
+        room=area.height-frame.height-2*margin
+        if self.get_display().__gtype__.name=='GdkX11Display':
+            growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
+            bottom=area.y+area.height-margin
+            y=max(area.y+margin,bottom-growth-frame.height)
+            if frame.y>y:
+                x,current_y=self.get_position()
+                self.move(x,current_y-(frame.y-y))
+        else:
+            # Wayland controls placement. Budget for a centered compact window.
+            room//=2
+        self.settings_view.set_max_content_height(max(1,room))
+        self.settings_view.get_vadjustment().set_value(0)
 
     def update_check_button(self):
         mode=self.info.get('mode')
@@ -875,6 +905,10 @@ class Window(Gtk.ApplicationWindow):
             assert self.network_choice()==('on','auto')
             print('Network defaults, live settings and refresh signals verified')
             assert self.icon.get_icon_name()[0]==APP_ID and self.kill.get_active()
+            # Start low enough that expanding in place would cross the work area.
+            area=self.get_display().get_monitor_at_window(self.get_window()).get_workarea()
+            self.work_bottom=area.y+area.height
+            self.move(area.x+50,self.work_bottom-self.get_size()[1]-60)
             GLib.timeout_add(300,self.check_layout,app,0)
         except Exception:
             app.quit()
@@ -895,6 +929,8 @@ class Window(Gtk.ApplicationWindow):
                 self.settings.set_expanded(True)
             elif step==1:
                 assert self.settings.get_expanded() and height>self.compact_height
+                frame=self.get_window().get_frame_extents()
+                assert frame.y+frame.height<=self.work_bottom,(frame.y,frame.height,self.work_bottom)
                 self.expanded_height=height
                 from unittest.mock import patch
                 self.city.set_text('Montreal')
