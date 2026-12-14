@@ -16,7 +16,7 @@ jobs:
           sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
           bash build.sh
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.2 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.3 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
             echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
@@ -39,14 +39,18 @@ jobs:
           curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.1.1/$last" -o "$last"
           echo "d02a39db5dbb69b0b37a7e502bcf446583ba5189a037af63302808b8c18ab294  $last" | sha256sum -c -
           sudo apt-get install -y "./$last"
-            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.1.2",upgrade.installed_version())'
+          prior=adguard-vpn-manager_1.1.2_all.deb
+          curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.1.2/$prior" -o "$prior"
+          echo "57ec40e000157d8b0de182c7fad2c84946f6b605fa54439cf15aa949ebf6d95a  $prior" | sha256sum -c -
+          sudo apt-get install -y "./$prior"
+            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.1.3",upgrade.installed_version())'
           fi
-          sudo apt-get install -y xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.2 ]]; then
+          sudo apt-get install -y weston xvfb xauth iputils-ping ./dist/*.deb
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.1.3 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             if sudo grep -q profile-view "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"; then exit 1; fi
             sudo /usr/lib/avm/access revoke
-            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.1.2
+            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.1.3
             echo "Upgrade from 1.0.3 through 1.0.5 and 1.0.6 preserved enrollment"
 
           fi
@@ -76,6 +80,21 @@ jobs:
           sudo bash test-split-dns.sh
           timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
           GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
+          # Test two independent launches on a short native Wayland output.
+          (
+            export XDG_RUNTIME_DIR=$(mktemp -d)
+            export WAYLAND_DISPLAY=avm-test GDK_BACKEND=wayland
+            weston --backend=headless-backend.so --width=1280 --height=800 --socket=avm-test --idle-time=0 &
+            compositor=$!
+            trap 'kill "$compositor" || true' EXIT
+            for i in {1..50}; do
+              if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+              sleep 0.1
+            done
+            test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+            timeout 45 dbus-run-session -- /usr/bin/avm --smoke --expect-compact
+            GTK_THEME=Adwaita:dark timeout 45 dbus-run-session -- /usr/bin/avm --login --smoke --expect-compact
+          )
           sudo /usr/lib/avm/access allow
           timeout 45 xvfb-run -a /usr/bin/python3 -I tests/render_dialogs.py light
           GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a /usr/bin/python3 -I tests/render_dialogs.py dark
@@ -241,7 +260,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.1.2'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.1.3'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -274,7 +293,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.1.2
+          test "$tag" = v1.1.3
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
@@ -289,6 +308,6 @@ jobs:
           with patch.object(updates.subprocess,'run') as request:
               request.return_value.stdout=open('published.json','rb').read()
               target=updates.latest()
-              assert target=='1.1.2' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1'))
-              print('Stable update offered from 1.0.6, RC5, 1.1.0 and 1.1.1:',target)
+              assert target=='1.1.3' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2'))
+              print('Stable update offered from 1.0.6, RC5, 1.1.0 1.1.1 and 1.1.2:',target)
           PYTHON

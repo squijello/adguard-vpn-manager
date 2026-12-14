@@ -93,6 +93,8 @@ class Window(Gtk.ApplicationWindow):
         self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
+        self.summary=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
+        self.panel.add(self.summary)
         self.stack=Gtk.Stack()
         self.stack.set_homogeneous(False)
         self.stack.add_named(self.panel,'main')
@@ -122,7 +124,7 @@ class Window(Gtk.ApplicationWindow):
         self.primary.connect('clicked',self.primary_clicked)
         self.action='status'
         for widget in [self.indicator,self.title_label,self.detail,self.primary,Gtk.Separator()]:
-            self.panel.pack_start(widget,False,False,0)
+            self.summary.pack_start(widget,False,False,0)
         self.prefer_guard=prefs.get('guard',True)
         self.kill=Gtk.Switch(active=self.prefer_guard)
         self.start=Gtk.Switch(active=AUTO.exists())
@@ -247,29 +249,47 @@ class Window(Gtk.ApplicationWindow):
             self.setup_page()
 
     def fit_settings(self,settings,_,box):
+        view=self.settings_view
+        if not settings.get_expanded():
+            self.summary.show()
+            view.set_size_request(-1,-1)
+            box.set_spacing(8)
+            box.set_margin_top(10)
+            return
         window=self.get_window()
-        if not settings.get_expanded() or not window:
+        if not window:
             return
-        monitor=self.get_display().get_monitor_at_window(window)
-        if not monitor:
-            return
-        # The frame still has its collapsed size here, including the title bar.
+        display=self.get_display()
+        monitor=display.get_monitor_at_window(window)
+        area=monitor.get_workarea() if monitor else None
         frame=window.get_frame_extents()
-        area=monitor.get_workarea()
-        margin=8
-        room=area.height-frame.height-2*margin
-        if self.get_display().__gtype__.name=='GdkX11Display':
-            growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
+        growth=box.get_preferred_height_for_width(self.panel.get_allocated_width())[1]
+        view.get_vadjustment().set_value(0)
+        if area and display.__gtype__.name=='GdkX11Display':
+            margin=8
+            room=area.height-frame.height-2*margin
             bottom=area.y+area.height-margin
             y=max(area.y+margin,bottom-growth-frame.height)
             if frame.y>y:
                 x,current_y=self.get_position()
                 self.move(x,current_y-(frame.y-y))
-        else:
-            # Wayland controls placement. Budget for a centered compact window.
-            room//=2
-        self.settings_view.set_max_content_height(max(1,room))
-        self.settings_view.get_vadjustment().set_value(0)
+            view.set_max_content_height(max(1,room))
+            return
+
+        # Wayland can report the full output, including desktop panels. Keep
+        # the inline layout only when a centered window has ample clearance.
+        if area and area.height>=frame.height+2*(growth+96):
+            view.set_max_content_height(growth)
+            return
+
+        # Reuse the summary's exact allocation. The Settings header stays
+        # visible so the user can return even after scrolling to the end.
+        room=self.summary.get_allocated_height()+self.panel.get_spacing()
+        self.summary.hide()
+        box.set_spacing(4)
+        box.set_margin_top(4)
+        view.set_max_content_height(room)
+        view.set_size_request(-1,room)
 
     def update_check_button(self):
         mode=self.info.get('mode')
@@ -928,7 +948,16 @@ class Window(Gtk.ApplicationWindow):
                 self.compact_height=height
                 self.settings.set_expanded(True)
             elif step==1:
-                assert self.settings.get_expanded() and height>self.compact_height
+                assert self.settings.get_expanded()
+                if '--expect-compact' in sys.argv:
+                    assert self.get_display().__gtype__.name=='GdkWaylandDisplay'
+                    assert not self.summary.get_visible()
+                    assert height==self.compact_height,(height,self.compact_height)
+                    assert self.city.get_mapped() and self.check_button.get_mapped()
+                    self.check_button.grab_focus()
+                    print('Wayland Settings kept the original window size',width,height)
+                else:
+                    assert height>self.compact_height
                 frame=self.get_window().get_frame_extents()
                 assert frame.y+frame.height<=self.work_bottom,(frame.y,frame.height,self.work_bottom)
                 self.expanded_height=height
@@ -958,6 +987,7 @@ class Window(Gtk.ApplicationWindow):
                 print('Stable switch layout, readable progress and quiet city confirmation verified')
                 self.settings.set_expanded(False)
             elif step==4:
+                assert self.summary.get_mapped()
                 assert height==self.compact_height, (height,self.compact_height)
                 self.show_state(dict(mode='error',guard=True,error='Checking the network. '*10))
             elif step==5:
@@ -1009,7 +1039,7 @@ class Window(Gtk.ApplicationWindow):
         row=Gtk.Box()
         row.pack_start(Gtk.Label(label=label,xalign=0),True,True,0)
         row.add(switch)
-        (parent if parent is not None else self.panel).add(row)
+        (parent if parent is not None else self.summary).add(row)
 
     def city_changed(self,*_):
         valid=onboarding.valid_city(self.city.get_text())
