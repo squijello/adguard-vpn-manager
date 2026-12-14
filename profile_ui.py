@@ -250,6 +250,7 @@ def enrolled():
 class Controller:
     def __init__(self, parent, helper, worker):
         self.parent, self.helper, self.worker = parent, helper, worker
+        self.default_label = parent.profile_button.get_label()
         self.generation = 0
         self.read_timer = None
         self.reset()
@@ -257,8 +258,6 @@ class Controller:
     def reset(self):
         self.generation += 1
         self.stop_read_feedback()
-        self.parent.profile_button.set_label('DNS and website exclusions…')
-        self.parent.profile_button.set_sensitive(True)
         self.cache = None
         self.authorized = False
         self.loading = self.waiting = False
@@ -267,16 +266,17 @@ class Controller:
     def show_read_feedback(self):
         self.read_timer = None
         self.parent.profile_button.set_sensitive(False)
-        self.parent.profile_spinner.show()
-        self.parent.profile_spinner.start()
+        self.parent.profile_button.set_label('Reading settings…')
         return False
 
     def stop_read_feedback(self):
         if self.read_timer is not None:
             GLib.source_remove(self.read_timer)
             self.read_timer = None
-        self.parent.profile_spinner.stop()
-        self.parent.profile_spinner.hide()
+        button = self.parent.profile_button
+        if button.get_label() != self.default_label:
+            button.set_label(self.default_label)
+        button.set_sensitive(True)
 
     def preload(self):
         if not self.loading:
@@ -341,8 +341,6 @@ class Controller:
             parent.quit_item.set_sensitive(True)
             parent.last_command = time.monotonic_ns()
             parent.detail.set_text('Refreshing VPN status…')
-            parent.profile_button.set_label('DNS and website exclusions…')
-        parent.profile_button.set_sensitive(True)
         if action == 'preload' and data is not None:
             self.authorized = True
         if data is not None and self.authorized:
