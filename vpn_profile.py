@@ -125,7 +125,7 @@ def field(config, name):
 
 
 
-def write(cli, old, new):
+def write(cli, old, new, snapshot):
     if old['dns'] != new['dns']:
         cli('config', 'set-dns', new['dns'])
     if old['system'] != new['system']:
@@ -137,7 +137,7 @@ def write(cli, old, new):
                 cli('site-exclusions', action, '--for-mode', mode, *sorted(items))
     if old['mode'] != new['mode']:
         cli('site-exclusions', 'mode', new['mode'])
-    if read(cli) != new:
+    if snapshot() != new:
         raise RuntimeError('CLI did not retain settings.')
 
 
@@ -148,11 +148,13 @@ def expected(root):
         return None
 
 
-def save(root, cli, previous, requested):
+def save(root, cli, previous, requested, snapshot=None):
+    if snapshot is None:
+        snapshot = lambda: read(cli)
     old, new = validate(previous), validate(requested)
     if new['mode'] == 'selective' and not new['selective']:
         raise ValueError('Add a site before using Selective mode.')
-    if read(cli) != old:
+    if snapshot() != old:
         raise RuntimeError('Profile changed. Reopen settings.')
     def commit(value):
         temp = root / 'routing.tmp'
@@ -164,11 +166,11 @@ def save(root, cli, previous, requested):
     if expected(root) is None:
         commit(old)
     try:
-        write(cli, old, new)
+        write(cli, old, new, snapshot)
         commit(new)
     except Exception:
         try:
-            write(cli, read(cli), old)
+            write(cli, snapshot(), old, snapshot)
         except Exception:
             raise RuntimeError('Rollback unverified. Check both lists and DNS before reconnecting.') from None
         raise RuntimeError('Save failed. Previous CLI settings restored.') from None

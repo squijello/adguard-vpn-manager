@@ -174,6 +174,7 @@ def open_editor(parent, helper, worker):
         GLib.idle_add(finish, data, bool(payload), error)
 
     def finish(data, saving, error):
+        parent.profile_button.set_label('DNS and website exclusions…')
         parent.profile_button.set_sensitive(True)
         if saving or data is None:
             text = ('Settings saved and verified. Connect to test them.' if data else
@@ -193,9 +194,11 @@ def open_editor(parent, helper, worker):
             if after['mode'] == 'selective' and not confirm(dialog, 'Almost all traffic may leave outside the VPN, even with the kill switch on. Use Selective mode?'):
                 continue
             parent.profile_button.set_sensitive(False)
+            parent.profile_button.set_label('Saving settings…')
             worker(request, dict(before=data, after=after))
             break
         dialog.destroy()
 
     parent.profile_button.set_sensitive(False)
+    parent.profile_button.set_label('Reading settings…')
     worker(request)

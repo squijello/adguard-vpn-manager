@@ -101,3 +101,34 @@ class Routing(unittest.TestCase):
         self.assertNotIn('secret',p.failure(1,'AdGuard could not read secret.example.'))
         self.assertIn('cancelled',p.failure(126,''))
         self.assertIn('denied',p.failure(127,''))
+
+    def test_slow_reads_overlap_and_reuse_verified_config(self):
+        from threading import Barrier
+        barrier = Barrier(4)
+        replies = dict(zip(p.READ_STEPS, [
+            'Mode: tun\nTunnel routing mode: auto\nChange system DNS: off\n'
+            'DNS upstream: Default (provided by AdGuard VPN)\nCrash reporting: off\n'
+            'Update channel: RELEASE\nSend anonymized usage data: off',
+            'Current exclusion mode is GENERAL', 'Exclusions for GENERAL mode:',
+            'Exclusions for SELECTIVE mode:']))
+        def delayed(cli, *args, data, timeout):
+            self.assertEqual(cli,backend.CLI)
+            self.assertEqual(data,'')
+            self.assertEqual(timeout,45)
+            barrier.wait(3)
+            return replies[args]
+        (self.root/'routing.json').write_text(json.dumps(BASE))
+        with patch.object(backend,'ROOT',self.root), patch.object(backend,'run',side_effect=delayed) as calls:
+            backend.configure_profile()
+            self.assertEqual(calls.call_count,4)
+
+    def test_no_partial_results(self):
+        def failed(*args):
+            if args == ('site-exclusions','show','--for-mode','selective'):
+                raise backend.sp.TimeoutExpired(args,45)
+            return {('config','show'):'DNS upstream: default\nChange system DNS: off',
+                    ('site-exclusions','mode'):'Current exclusion mode is GENERAL',
+                    ('site-exclusions','show','--for-mode','general'):'Exclusions for GENERAL mode:'}[args]
+        with patch.object(backend,'run',side_effect=lambda cli,*args,**kw: failed(*args)):
+            with self.assertRaisesRegex(RuntimeError,'timed out reading Selective list'):
+                backend.read_profile()

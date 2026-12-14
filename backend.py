@@ -484,7 +484,8 @@ def public_ip():
 
 def profile_cli(*args):
     try:
-        return run(CLI, *args, data='', timeout=10)
+        timeout = 45 if args in vpn_profile.READ_STEPS else 10
+        return run(CLI, *args, data='', timeout=timeout)
     except sp.TimeoutExpired:
         step = vpn_profile.READ_STEPS.get(args)
         message = f'AdGuard timed out reading {step}.' if step else 'AdGuard profile update timed out.'
@@ -495,16 +496,30 @@ def profile_cli(*args):
         raise RuntimeError(message) from None
 
 
+def read_profile(config=None):
+    """Run only the four fixed read commands together. Never parallelize writes."""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = {}
+        def collect(*args):
+            if not pending:
+                pending.update({cmd: pool.submit(profile_cli, *cmd) for cmd in vpn_profile.READ_STEPS})
+            reply = pending[args].result()
+            if config is not None and args == ('config', 'show'):
+                config.append(reply)
+            return reply
+        return vpn_profile.read(collect)
+
+
 def edit_profile(action, request):
     if action == 'profile-read':
-        return vpn_profile.read(profile_cli)
+        return read_profile()
     tables = run('nft', 'list', 'tables').splitlines()
     if (has_guard_table(tables) or 'table inet adguard_killswitch' in tables
             or Path('/sys/class/net/tun0').exists()
             or run('systemctl', 'show', '-p', 'ActiveState', '--value', UNIT) not in ('inactive', 'failed')
             or cli_status()['mode'] not in ('offline', 'login')):
         raise RuntimeError('Disconnect before saving settings.')
-    return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'])
+    return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'], read_profile)
 
 
 def routing_status(info):
@@ -516,16 +531,17 @@ def routing_status(info):
     return info
 
 
-def verify_profile():
+def verify_profile(config=None):
     saved = vpn_profile.expected(ROOT)
-    if saved and vpn_profile.read(profile_cli) != saved:
+    if saved and read_profile(config) != saved:
         raise RuntimeError('DNS or sites changed. Review and save settings before connecting.')
     return saved
 
 
 def configure_profile():
     """Apply only documented options in the manager-owned profile."""
-    saved = verify_profile()
+    initial = []
+    saved = verify_profile(initial)
     change_dns = 'on' if saved and not saved['system'] else 'off'
     settings = (
         ('Mode', 'tun', 'set-mode', 'TUN'),
@@ -537,7 +553,8 @@ def configure_profile():
     )
 
     def read_config():
-        return {k.strip(): v.strip().lower() for line in run(CLI, 'config', 'show').splitlines()
+        raw = initial.pop() if initial else run(CLI, 'config', 'show')
+        return {k.strip(): v.strip().lower() for line in raw.splitlines()
                 if ':' in line for k, v in [line.split(':', 1)]}
 
     current = read_config()
@@ -655,14 +672,22 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
     os.chdir(ROOT)
-    if action in ('profile-read', 'profile-save'):
-        request = None
-        if action == 'profile-save':
-            raw = sys.stdin.buffer.read(vpn_profile.LIMIT + 1)
-            if len(raw) > vpn_profile.LIMIT:
-                raise ValueError('Profile too large.')
-            request = json.loads(raw)
-        with open('lock','a') as lock, open('command.lock','a') as command:
+    if action == 'profile-read':
+        # A slow viewer must never reserve the command lock. Serialize it
+        # against profile saves only. Save always rechecks the live snapshot.
+        with open('editor.lock', 'a') as editor:
+            if not try_lock(editor):
+                raise RuntimeError('Another VPN command is running. No change was made.')
+            print(json.dumps(edit_profile(action, None)))
+        return
+    if action == 'profile-save':
+        raw = sys.stdin.buffer.read(vpn_profile.LIMIT + 1)
+        if len(raw) > vpn_profile.LIMIT:
+            raise ValueError('Profile too large.')
+        request = json.loads(raw)
+        with open('editor.lock','a') as editor, open('lock','a') as lock, open('command.lock','a') as command:
+            if not try_lock(editor):
+                raise RuntimeError('Another VPN command is running. No change was made.')
             with foreground(lock, command):
                 print(json.dumps(edit_profile(action, request)))
         return
