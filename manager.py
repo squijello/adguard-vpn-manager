@@ -52,7 +52,7 @@ import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
 gi.require_version('Gdk','3.0')
-from gi.repository import Gdk
+from gi.repository import Gdk, Pango
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 import dialogs
@@ -85,6 +85,27 @@ def worker(fn,*args):
     threading.Thread(target=fn,args=args,daemon=True).start()
 
 
+class NavigationRow(Gtk.Button):
+    def __init__(self, text):
+        super().__init__(relief=Gtk.ReliefStyle.NONE)
+        style=Gtk.CssProvider()
+        style.load_from_data(b'button { min-height: 22px; padding: 1px 5px; }')
+        self.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        row=Gtk.Box(spacing=6)
+        self.caption=Gtk.Label(xalign=0)
+        self.set_label(text)
+        row.pack_start(self.caption,True,True,0)
+        row.add(Gtk.Image.new_from_icon_name('go-next-symbolic',Gtk.IconSize.MENU))
+        self.add(row)
+
+    def set_label(self,text):
+        self.caption.set_text(text)
+        self.get_accessible().set_name(text)
+
+    def get_label(self):
+        return self.caption.get_text()
+
+
 class Window(Gtk.ApplicationWindow):
     def __init__(self,app):
         super().__init__(application=app,title='AdGuard VPN Manager')
@@ -94,7 +115,7 @@ class Window(Gtk.ApplicationWindow):
         self.set_icon_name(APP_ID)
         self.connect('delete-event', lambda window, event: window.hide_on_delete())
         self.panel=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
-        # Only onboarding has its own size. Both desktop pages share one allocation.
+        # Only onboarding has its own size. All desktop pages share one allocation.
         self.pages=Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                              transition_duration=180)
         self.panel.add(self.pages)
@@ -152,7 +173,7 @@ class Window(Gtk.ApplicationWindow):
         self.row(self.summary,'Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
-        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3)
         self.settings.add(box)
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
         self.catalog=[]
@@ -178,6 +199,11 @@ class Window(Gtk.ApplicationWindow):
         self.city.connect('activate',self.apply_location)
         self.city.set_tooltip_text('Choose a location or type a city and press Enter. Switching reconnects the VPN.')
         self.city_signal=self.city.connect('changed',self.city_changed)
+        self.quantum=Gtk.Switch(sensitive=False)
+        self.quantum_value=None
+        self.quantum_signal=self.quantum.connect('notify::active',self.change_quantum)
+        self.quantum_label=self.row(box,'Post-quantum encryption',self.quantum)
+        self.quantum_label.set_tooltip_text('Adds protection against future quantum computing threats. May slightly increase connection establishment time.')
         box.add(Gtk.Separator())
         box.add(Gtk.Label(label='<b>Kill switch exceptions</b>',use_markup=True,xalign=0))
         self.network=(prefs.get('lan','on'),prefs.get('tailscale','auto'))
@@ -194,18 +220,19 @@ class Window(Gtk.ApplicationWindow):
         self.tail_signal=self.tail.connect('changed',self.change_network)
         box.add(Gtk.Separator())
         import profile_ui
-        self.profile_button=Gtk.Button(label='DNS and website exclusions…')
+        self.profile_button=NavigationRow('DNS and website exclusions')
         self.profiles=profile_ui.Controller(self,helper,worker)
         self.profile_button.connect('clicked',self.profiles.open)
         box.add(self.profile_button)
-        self.logout=Gtk.Button(label='Sign out')
-        self.logout.connect('clicked',lambda *_: self.execute('logout'))
-        access=Gtk.Button(label='Passwordless controls…')
+        access=NavigationRow('Passwordless controls')
         access.connect('clicked',self.manage_access)
-        tools=Gtk.Box(spacing=8)
-        tools.pack_start(access,True,True,0)
-        tools.add(self.logout)
-        box.add(tools)
+        box.add(access)
+        self.account_button=NavigationRow('Account details')
+        self.account_button.connect('clicked',self.open_account)
+        box.add(self.account_button)
+        self.build_account()
+        self.connect('hide',self.hide_account)
+        box.add(Gtk.Separator())
         about=Gtk.Label(label=f'Unofficial client  ·  {VERSION}')
         about.set_opacity(0.72)  # Keep the theme foreground, with a softer contrast than body text.
         box.pack_start(about,True,True,0)
@@ -218,7 +245,7 @@ class Window(Gtk.ApplicationWindow):
         box.add(self.check_button)
         self.restore_controls=[]
         self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
-                              self.lan,self.tail,tools)
+                              self.lan,self.tail,access,self.account_button,self.quantum,self.logout)
         self.update=Gtk.Button()
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
@@ -256,6 +283,159 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
+    def build_account(self):
+        self.account=Gtk.ScrolledWindow()
+        self.account.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        self.pages.add_named(self.account,'account')
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
+        self.account.add(box)
+        self.account_generation=0
+        self.email=''
+        self.reveal=Gtk.ToggleButton(label='Reveal',sensitive=False)
+        self.reveal.connect('toggled',self.display_email)
+        self.email_label=self.row(box,'Email',self.reveal)
+        self.email_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.email_label.set_max_width_chars(18)
+        box.add(Gtk.Separator())
+        self.account_fields={}
+        for key,title in [('subscription','Subscription'),('status','Status'),('expires','Expires')]:
+            value=Gtk.Label(xalign=1,wrap=True,max_width_chars=19)
+            self.row(box,title,value)
+            self.account_fields[key]=value
+        self.account_note=Gtk.Label(wrap=True,max_width_chars=32)
+        box.pack_start(self.account_note,True,True,0)
+        box.add(Gtk.LinkButton.new_with_label('https://my.adguard.com/','Manage account ↗'))
+        self.logout=Gtk.Button(label='Sign out',sensitive=False)
+        self.logout.connect('clicked',self.sign_out)
+        box.add(self.logout)
+
+    def display_email(self,*_):
+        visible=self.reveal.get_active()
+        self.reveal.set_label('Hide' if visible else 'Reveal')
+        email=self.email if visible else '••••••@••••••' if self.email else 'Email unavailable'
+        self.email_label.set_text(email)
+        self.email_label.set_tooltip_text(self.email if visible else None)
+
+    def clear_account(self):
+        self.account_generation+=1
+        self.email=''
+        self.reveal.set_active(False)
+        self.reveal.set_sensitive(False)
+        self.display_email()
+        for field in self.account_fields.values():
+            field.set_text('—')
+        self.account_note.set_text('')
+
+    def open_account(self,*_):
+        self.clear_account()
+        self.set_title('Account details')
+        self.navigation.set_tooltip_text('Back to Settings')
+        self.navigation.get_accessible().set_name('Back to Settings')
+        self.pages.set_visible_child(self.account)
+        self.account.get_vadjustment().set_value(0)
+        self.navigation.grab_focus()
+        self.email_label.set_text('Email')
+        self.account_note.set_text('Reading account details…')
+        worker(self.read_account,self.account_generation)
+
+    def read_account(self,generation):
+        data={}
+        try:
+            result=sp.run(helper('account'),input='',text=True,capture_output=True,timeout=150)
+            if result.returncode==0:
+                data=json.loads(result.stdout)
+        except (OSError,ValueError,sp.TimeoutExpired):
+            pass
+        GLib.idle_add(self.account_ready,generation,data)
+
+    def account_ready(self,generation,data):
+        if generation!=self.account_generation:
+            return
+        self.email=data.get('email','')
+        self.reveal.set_sensitive(bool(self.email))
+        self.display_email()
+        for key,field in self.account_fields.items():
+            field.set_text(data.get(key,'—'))
+        self.account_note.set_text('' if data else 'Account details unavailable. Go back and reopen to retry.')
+
+    def hide_account(self,*_):
+        if self.pages.get_visible_child()==self.account:
+            self.show_page(True)
+
+    def sign_out(self,*_):
+        if self.confirm('Sign out of AdGuard VPN?', 'This signs the shared manager profile out for everyone on this computer.', 'Sign out'):
+            self.show_page(False)
+            self.execute('logout')
+
+    def request_quantum(self):
+        self.show_quantum(None)
+        if self.watch_input:
+            try:
+                self.watch_input.write('Q')
+                self.watch_input.flush()
+            except (OSError,ValueError):
+                pass
+
+    def show_quantum(self,value):
+        self.quantum_value=value
+        with self.quantum.handler_block(self.quantum_signal):
+            self.quantum.set_active(value=='on')
+        self.quantum.set_tooltip_text(self.quantum_label.get_tooltip_text() if value else
+                                      'Setting unavailable. Reopen Settings to retry.')
+        self.quantum.set_sensitive(self.can_change_quantum())
+
+    def can_change_quantum(self):
+        return (not self.busy and self.quantum_value in ('on','off') and
+                (self.info.get('mode')=='online' or
+                 (self.info.get('mode')=='offline' and self.info.get('guard') is False)))
+
+    def change_quantum(self,*_):
+        target='on' if self.quantum.get_active() else 'off'
+        self.show_quantum(self.quantum_value)
+        if not self.can_change_quantum() or target==self.quantum_value:
+            return
+        request=dict(before=self.quantum_value,after=target,mode=self.info['mode'],
+                     guard=self.info.get('guard'),lan=self.network[0],tailscale=self.network[1])
+        if request['mode']=='online' and not self.confirm('Reconnect to apply this change?',
+                'The VPN will briefly disconnect. The kill switch will stay on during the change.','Apply and reconnect'):
+            return
+        if (not self.can_change_quantum() or self.info['mode']!=request['mode']
+                or self.info.get('guard')!=request['guard']):
+            return
+        self.busy=True
+        self.panel.set_sensitive(False)
+        self.quit_item.set_sensitive(False)
+        self.quantum_label.set_text('Reconnecting…' if request['mode']=='online' else 'Saving setting…')
+        self.tray.set_icon_full(APP_ID+'-alert','Applying encryption settings…')
+        worker(self.save_quantum,request)
+
+    def save_quantum(self,request):
+        import vpn_profile
+        error=None
+        try:
+            result=sp.run(helper('quantum'),input=json.dumps(request),text=True,capture_output=True,timeout=1200)
+            if result.returncode:
+                error=vpn_profile.failure(result.returncode,result.stderr)
+            elif json.loads(result.stdout)!=request['after']:
+                error='Could not verify the encryption setting.'
+        except (OSError,ValueError,sp.TimeoutExpired):
+            error='Check the VPN status and encryption setting before retrying.'
+        GLib.idle_add(self.quantum_done,request,error)
+
+    def quantum_done(self,request,error):
+        self.busy=False
+        self.last_command=time.monotonic_ns()
+        self.panel.set_sensitive(True)
+        self.quit_item.set_sensitive(True)
+        self.quantum_label.set_text('Post-quantum encryption')
+        if request['mode']=='online':
+            self.show_state(dict(mode='checking',guard=None))
+        else:
+            self.show_state(self.info)
+        self.request_quantum()
+        if error:
+            dialogs.run(dialogs.message(self,'Encryption change failed',error,error=True))
+
     def show_page(self,settings):
         label='Back to connection' if settings else 'Settings'
         icon='go-previous-symbolic' if settings else 'applications-system-symbolic'
@@ -263,17 +443,21 @@ class Window(Gtk.ApplicationWindow):
         self.navigation.set_tooltip_text(label)
         self.navigation.get_accessible().set_name(label)
         self.set_title('Settings' if settings else 'AdGuard VPN Manager')
+        returning=self.pages.get_visible_child_name()=='account'
+        if returning:
+            self.clear_account()
         self.pages.set_visible_child_name('settings' if settings else 'connection')
-        if settings:
+        if settings and not returning:
+            self.request_quantum()
             self.settings.get_vadjustment().set_value(0)
 
     def navigate(self,*_):
-        self.show_page(self.pages.get_visible_child()==self.summary)
+        self.show_page(self.pages.get_visible_child()!=self.settings)
         self.navigation.grab_focus()
 
     def back_key(self,_,event):
         if (event.keyval==Gdk.KEY_Escape and self.navigation.is_sensitive()
-                and self.pages.get_visible_child()==self.settings):
+                and self.pages.get_visible_child()!=self.summary):
             self.navigate()
             return True
         return False
@@ -1052,9 +1236,38 @@ class Window(Gtk.ApplicationWindow):
                 assert height==self.compact_height
                 assert self.settings.get_vadjustment().get_value()==0
                 assert not self.summary.get_mapped() and self.check_button.get_mapped()
+                from unittest.mock import patch
+                self.show_quantum('off')
+                with patch.object(self,'confirm',return_value=False), patch(__name__+'.worker') as launch:
+                    self.quantum.set_active(True)
+                    assert not self.quantum.get_active() and not launch.called
+                    self.account_button.clicked()
+                    launch.assert_called_once()
+                self.account_ready(self.account_generation,dict(email='verylongaddress@example.org',subscription='Unlimited',status='Active',expires='2027-12-30'))
+            elif step==10:
+                assert self.account.get_mapped() and height==self.compact_height
+                assert not self.logout.get_sensitive() and '@example.org' not in self.email_label.get_text()
+                self.reveal.clicked()
+                assert self.email_label.get_text()==self.email
+                self.old_account_generation=self.account_generation
                 event=Gdk.Event.new(Gdk.EventType.KEY_PRESS)
                 event.keyval=Gdk.KEY_Escape
                 assert self.back_key(self,event)
+            elif step==11:
+                assert self.settings.get_mapped() and not self.email
+                self.account_ready(self.old_account_generation,dict(email='late@example.org'))
+                assert not self.email and not self.reveal.get_active()
+                from unittest.mock import patch
+                self.show_state(dict(mode='offline',guard=False))
+                with patch(__name__+'.worker'), patch.object(self,'confirm',return_value=False):
+                    self.account_button.clicked()
+                    assert self.logout.get_sensitive()
+                    self.logout.clicked()
+                    assert not self.smoke_actions
+                    self.navigation.clicked()
+                self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+                print('Account navigation, privacy, sign-out and reconnect cancellation verified')
+                self.navigation.clicked()
             else:
                 assert self.summary.get_mapped() and self.get_title()=='AdGuard VPN Manager'
                 assert height==self.compact_height, (height,self.compact_height)
@@ -1094,9 +1307,11 @@ class Window(Gtk.ApplicationWindow):
     @staticmethod
     def row(parent,label,control):
         row=Gtk.Box()
-        row.pack_start(Gtk.Label(label=label,xalign=0),True,True,0)
+        caption=Gtk.Label(label=label,xalign=0)
+        row.pack_start(caption,True,True,0)
         row.add(control)
         parent.add(row)
+        return caption
 
     def city_changed(self,*_):
         valid=onboarding.valid_city(self.city.get_text())
@@ -1195,7 +1410,9 @@ class Window(Gtk.ApplicationWindow):
             self.watch_input=proc.stdin
             for line in proc.stdout:
                 event=json.loads(line)
-                if 'catalog' in event:
+                if 'quantum' in event:
+                    GLib.idle_add(self.show_quantum,event['quantum'])
+                elif 'catalog' in event:
                     GLib.idle_add(self.catalog_done,event['catalog'])
                 else:
                     GLib.idle_add(self.show_state,event)
@@ -1207,6 +1424,7 @@ class Window(Gtk.ApplicationWindow):
             return
         if info['mode'] in ('login','install','external') and self.info.get('mode')!=info['mode']:
             self.profiles.reset()
+            self.hide_account()
         self.info=info.copy()
         self.info.pop("started",None)
         mode=info['mode']
@@ -1263,7 +1481,10 @@ class Window(Gtk.ApplicationWindow):
             status_icon=APP_ID+'-offline'
         self.icon.set_from_icon_name(status_icon,Gtk.IconSize.DIALOG)
         self.tray.set_icon_full(status_icon,title+' · '+detail.split('\n')[0])
-        self.logout.set_sensitive(mode=='offline' and not guard)
+        self.quantum.set_sensitive(self.can_change_quantum())
+        self.account_button.set_sensitive(mode in ('online','offline') and not self.busy)
+        self.logout.set_sensitive(mode=='offline' and guard is False)
+        self.logout.set_tooltip_text(None if self.logout.get_sensitive() else 'Disconnect before signing out.')
         self.update.set_visible(bool(info.get('update')) and mode=='offline')
         prefix='Update CLI to '
         self.update.set_label(prefix+info.get('update',''))

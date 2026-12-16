@@ -4,16 +4,16 @@ A GTK desktop app for the AdGuard VPN command-line client. Search for a city, ch
 
 **Independent community project.** This application uses its own artwork. It is unaffiliated with AdGuard and has no endorsement from AdGuard. The vendor CLI is installed separately and is subject to its own terms.
 
-## Install 1.3.1
+## Install 1.4.0
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. The desktop tests used Zorin OS 18.2 on x86-64. Tailscale and a home network are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.3.1/adguard-vpn-manager_1.3.1_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.3.1/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.0/adguard-vpn-manager_1.4.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.3.1_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.0_all.deb
 ```
 
 The checksum checks file integrity. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -44,6 +44,10 @@ bash build.sh
 ### Open Settings
 
 Select the gear in the upper-left corner of the title bar. Settings opens in the same window on Wayland and X11. Use the back arrow or press **Esc** to return to the connection controls. If the controls need more room, scroll within Settings.
+
+**Post-quantum encryption** reads the AdGuard CLI preference. Changing it requires administrator approval. When connected, confirm a brief interruption to reconnect with the kill switch in place. If the new tunnel cannot be verified, the manager attempts to restore the previous setting and connection and retains the kill switch. Check the connection before browsing after an error.
+
+**Account details** requests administrator approval to read the shared profile’s license information on demand. Unavailable fields show a dash. Reveal shows the email until you hide it or leave this view. Manage account opens AdGuard in your browser. Disconnect before signing out. Signing out affects everyone using the manager profile.
 
 ### Moving from a previous installation
 
@@ -123,7 +127,7 @@ Starting with 1.0.6, open **Settings → Check for updates** to query GitHub imm
 
 When upgrading from 1.0.5 or earlier with the VPN connected, the old firewall remains in place. AVM reports its kill switch as off until the new rules can be verified. With the tunnel online, turn the kill switch on in AVM to apply and verify the new policy. Check `avm status` before relying on it.
 
-At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.3.1. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
+At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.4.0. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 
@@ -137,7 +141,7 @@ The list refreshes in the background on ordinary startup while signed in and dis
 
 ## Desktop indicators
 
-Green indicates a managed tunnel with an output drop policy. Amber calls for attention, including a connected tunnel with the switch off. Gray indicates no confirmed connection. The drop policy check cannot detect every possible extra accept rule. When disconnected the switch sets the next connection preference. While connected it reflects the live policy. The interface follows the desktop GTK theme. The window reserves space across its width for Settings even when collapsed. Height follows the visible content automatically. Manual resizing is disabled.
+Green indicates a managed tunnel with an output drop policy. Amber calls for attention, including a connected tunnel with the switch off. Gray indicates no confirmed connection. The drop policy check cannot detect every possible extra accept rule. When disconnected the switch sets the next connection preference. While connected it reflects the live policy. The interface follows the desktop GTK theme. Settings and Account details scroll within the connection window. Manual resizing is disabled.
 
 The application, desktop launcher and icon share the ID io.github.squijello.VpnManager. A pinned shortcut to avm.desktop may need to be replaced. The user login file remains at ~/.config/autostart/avm.desktop so existing startup preferences continue working. The window and tray share the shield artwork. A teal keyhole indicates a protected connection, an amber exclamation mark signals attention and a grey dash indicates no confirmed connection. During a server switch the tray shows a grey shield with three dots. All artwork is original. For Fastest available, or when the active process has no readable explicit destination, the city appears only after AdGuard confirms it.
 
