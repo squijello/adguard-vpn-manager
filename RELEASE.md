@@ -1,8 +1,8 @@
-Settings now includes post-quantum encryption and a dedicated Account details page. The connection screen stays the same.
+Settings has more space between controls, aligned navigation rows and a smaller footer with the version beside Check for updates.
 
-Changing encryption while connected asks before reconnecting and keeps the kill switch in place during the change. Installing the update leaves your current setting alone.
+The window opens taller when space permits. On shorter displays, Settings scrolls within the window. Switching pages keeps the same window size.
 
-Open Account details to see the information AdGuard provides, manage your account or sign out after disconnecting. Your email stays hidden until you choose Reveal.
+This update leaves your VPN configuration and permissions unchanged.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Choose Settings → Check for updates in AdGuard VPN Manager and approve the ins
 For a manual upgrade, quit the interface from the tray first. Download the package and SHA256SUMS to the same directory and run
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.0_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.1_all.deb
 ```
 
-[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.0/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.0/SECURITY.md)
+[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.1/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.1/SECURITY.md)

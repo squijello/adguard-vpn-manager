@@ -89,13 +89,15 @@ class NavigationRow(Gtk.Button):
     def __init__(self, text):
         super().__init__(relief=Gtk.ReliefStyle.NONE)
         style=Gtk.CssProvider()
-        style.load_from_data(b'button { min-height: 22px; padding: 1px 5px; }')
+        style.load_from_data(b'button { min-height: 36px; padding: 0; border-width: 0; }')
         self.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         row=Gtk.Box(spacing=6)
         self.caption=Gtk.Label(xalign=0)
         self.set_label(text)
         row.pack_start(self.caption,True,True,0)
-        row.add(Gtk.Image.new_from_icon_name('go-next-symbolic',Gtk.IconSize.MENU))
+        chevron=Gtk.Label(label='<span size="x-large">›</span>',use_markup=True,margin_end=5)
+        chevron.set_opacity(0.65)
+        row.add(chevron)
         self.add(row)
 
     def set_label(self,text):
@@ -119,7 +121,7 @@ class Window(Gtk.ApplicationWindow):
         self.pages=Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                              transition_duration=180)
         self.panel.add(self.pages)
-        self.summary=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=16)
+        self.summary=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=16,valign=Gtk.Align.CENTER)
         self.pages.add_named(self.summary,'connection')
         self.settings=Gtk.ScrolledWindow()
         self.settings.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
@@ -173,7 +175,7 @@ class Window(Gtk.ApplicationWindow):
         self.row(self.summary,'Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
-        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3)
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.settings.add(box)
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
         self.catalog=[]
@@ -193,6 +195,8 @@ class Window(Gtk.ApplicationWindow):
                 pass
         self.city=Gtk.Entry(text=prefs.get('city',''),placeholder_text='VPN location')
         self.location_label=Gtk.Label(label='<b>VPN location</b>',use_markup=True,xalign=0)
+        control_gap=12
+        self.location_label.set_margin_bottom(8)
         box.add(self.location_label)
         box.add(self.picker(self.city))
         self.saved_city=self.city.get_text()
@@ -203,9 +207,10 @@ class Window(Gtk.ApplicationWindow):
         self.quantum_value=None
         self.quantum_signal=self.quantum.connect('notify::active',self.change_quantum)
         self.quantum_label=self.row(box,'Post-quantum encryption',self.quantum)
+        self.quantum.get_parent().set_margin_top(control_gap)
         self.quantum_label.set_tooltip_text('Adds protection against future quantum computing threats. May slightly increase connection establishment time.')
-        box.add(Gtk.Separator())
-        box.add(Gtk.Label(label='<b>Kill switch exceptions</b>',use_markup=True,xalign=0))
+        box.add(Gtk.Separator(margin_top=14,margin_bottom=14))
+        box.add(Gtk.Label(label='<b>Kill switch exceptions</b>',use_markup=True,xalign=0,margin_bottom=8))
         self.network=(prefs.get('lan','on'),prefs.get('tailscale','auto'))
         self.lan=Gtk.Switch(active=self.network[0]=='on')
         self.lan.set_tooltip_text('Allow direct access to private networks, local DNS and device discovery. Turning this off can interrupt local DNS.')
@@ -215,10 +220,11 @@ class Window(Gtk.ApplicationWindow):
         self.tail.set_active_id(self.network[1])
         self.tail.set_tooltip_text('Auto allows the running Tailscale service and its network. Off removes those exceptions without stopping Tailscale.')
         self.row(box,'Allow local network',self.lan)
+        self.lan.get_parent().set_margin_bottom(control_gap)
         self.row(box,'Tailscale',self.tail)
         self.lan_signal=self.lan.connect('notify::active',self.change_network)
         self.tail_signal=self.tail.connect('changed',self.change_network)
-        box.add(Gtk.Separator())
+        box.add(Gtk.Separator(margin_top=12,margin_bottom=6))
         import profile_ui
         self.profile_button=NavigationRow('DNS and website exclusions')
         self.profiles=profile_ui.Controller(self,helper,worker)
@@ -232,17 +238,19 @@ class Window(Gtk.ApplicationWindow):
         box.add(self.account_button)
         self.build_account()
         self.connect('hide',self.hide_account)
-        box.add(Gtk.Separator())
-        about=Gtk.Label(label=f'Unofficial client  ·  {VERSION}')
-        about.set_opacity(0.72)  # Keep the theme foreground, with a softer contrast than body text.
-        box.pack_start(about,True,True,0)
+        box.add(Gtk.Separator(margin_top=6,margin_bottom=13))
+        footer=Gtk.Box(spacing=8)
+        about=Gtk.Label(label=f'Unofficial client\n{VERSION}',xalign=0)
+        about.set_opacity(0.72)
+        footer.pack_start(about,True,True,0)
         self.check_button=Gtk.Button(label='Check for updates')
         self.check_button.set_tooltip_text('Check GitHub for a new version of AdGuard VPN Manager')
         self.check_button.connect('clicked',self.manual_check)
         self.check_button.set_sensitive(False)
         self.checking_release=False
         self.reset_check_id=None
-        box.add(self.check_button)
+        footer.add(self.check_button)
+        box.pack_end(footer,False,False,0)
         self.restore_controls=[]
         self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
                               self.lan,self.tail,access,self.account_button,self.quantum,self.logout)
@@ -273,7 +281,13 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
         # Realize the contents without mapping a window at graphical login.
         self.panel.show_all()
-        self.pages.set_size_request(max(312,box.get_preferred_width()[1]),336)
+        # Reserve space for the header, desktop panel and window border.
+        display=self.get_display()
+        monitor=display.get_primary_monitor() or display.get_monitor(0)
+        available=monitor.get_workarea().height if monitor else 0
+        height=max(336,min(412,available-144))
+        self.summary.set_spacing(16+(height-336)//12)
+        self.pages.set_size_request(max(312,box.get_preferred_width()[1]),height)
         if smoke:
             GLib.idle_add(self.smoke,app)
         elif prefs:
@@ -1180,6 +1194,11 @@ class Window(Gtk.ApplicationWindow):
                 assert height==self.compact_height,(height,self.compact_height)
                 assert self.city.get_mapped() and self.check_button.get_mapped()
                 assert self.navigation.get_accessible().get_name()=='Back to connection'
+                def gap(upper,lower):
+                    top=upper.translate_coordinates(self.settings,0,upper.get_allocated_height())[1]
+                    return lower.translate_coordinates(self.settings,0,0)[1]-top
+                picker_button=self.city.get_parent().get_children()[-1]
+                assert gap(picker_button,self.quantum)==gap(self.lan,self.tail)==12
                 self.check_button.grab_focus()
                 print('Settings kept the original window size',width,height)
                 from unittest.mock import patch
@@ -1210,7 +1229,7 @@ class Window(Gtk.ApplicationWindow):
             elif step==4:
                 assert self.summary.get_mapped()
                 assert height==self.compact_height, (height,self.compact_height)
-                self.show_state(dict(mode='error',guard=True,error='Checking the network. '*10))
+                self.show_state(dict(mode='error',guard=True,error='Checking the network. '*18))
             elif step==5:
                 assert height>self.compact_height
                 self.hide()
