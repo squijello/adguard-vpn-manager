@@ -640,50 +640,10 @@ def change_quantum(request):
 
 
 def account_details():
-    # Called under the account lock. Never infer identity from an old snapshot.
-    live = read_license()
-    email = live.get('email')
-    path = ROOT / 'subscription.json'
-    if not email:
-        return live
-    identity = hashlib.sha256(email.encode()).hexdigest()
-    fields = ('subscription', 'devices', 'status', 'expires')
-    if 'subscription' in live:
-        snapshot = dict(identity=identity, updated=int(time.time()),
-                        fields={key:live[key] for key in fields if key in live})
-        temp = None
-        try:
-            with tempfile.NamedTemporaryFile(mode='w',dir=ROOT,delete=False) as out:
-                temp = Path(out.name)
-                json.dump(snapshot,out)
-            os.replace(temp,path)
-        except OSError:
-            # A cache failure must not hide a successful live result.
-            if temp:
-                temp.unlink(missing_ok=True)
-        return live
-
-    try:
-        st = path.lstat()
-        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid()
-                or stat.S_IMODE(st.st_mode) != 0o600 or st.st_size > 4096):
-            return live
-        snapshot = json.loads(path.read_text())
-        if snapshot['identity'] != identity:
-            path.unlink(missing_ok=True)
-            return live
-        details = snapshot['fields']
-        stamp = snapshot['updated']
-        if (type(stamp) is not int or not 0 < stamp <= time.time()
-                or not isinstance(details,dict) or 'subscription' not in details
-                or not all(k in fields and isinstance(v,str) and v.isprintable()
-                           and len(v)<=48 for k,v in details.items())):
-            return live
-        if not any(k in live for k in fields):
-            return dict(live, **details, cached_at=stamp)
-    except (OSError,ValueError,KeyError,TypeError):
-        pass
-    return live
+    # Recheck under the foreground lock after any authorization prompt.
+    if require_disconnected('Disconnect the VPN to view account details.') != 'offline':
+        return {}
+    return read_license()
 
 
 def read_license():
@@ -771,13 +731,16 @@ def change_profile(action, request):
     return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'], read_profile)
 
 
-def require_disconnected():
+def require_disconnected(message='Disconnect before saving settings.'):
     tables = run('nft', 'list', 'tables').splitlines()
     if (has_guard_table(tables) or 'table inet adguard_killswitch' in tables
             or Path('/sys/class/net/tun0').exists()
-            or run('systemctl', 'show', '-p', 'ActiveState', '--value', UNIT) not in ('inactive', 'failed')
-            or cli_status()['mode'] not in ('offline', 'login')):
-        raise RuntimeError('Disconnect before saving settings.')
+            or run('systemctl', 'show', '-p', 'ActiveState', '--value', UNIT) not in ('inactive', 'failed')):
+        raise RuntimeError(message)
+    mode = cli_status()['mode']
+    if mode not in ('offline', 'login'):
+        raise RuntimeError(message)
+    return mode
 
 
 def routing_status(info):
@@ -933,12 +896,6 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
     os.chdir(ROOT)
-    if action == 'account':
-        with open('account.lock','a') as account:
-            if not try_lock(account):
-                raise RuntimeError('Account busy. Try again.')
-            print(json.dumps(account_details()))
-        return
     if action == 'profile-read':
         # A slow viewer must never reserve the command lock. Serialize it
         # against profile saves only. Save always rechecks the live snapshot.
@@ -970,15 +927,13 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         if action=='watch':
             return watch(lock)
         with foreground(lock, command):
+            if action == 'account':
+                print(json.dumps(account_details()))
+                return
             if action not in ('status','network','guard'):
                 os.utime(command.fileno())
-            if action in ('login','logout'):
-                with open('account.lock','a') as account:
-                    if not try_lock(account):
-                        raise RuntimeError('Account busy. Try again. No change was made.')
-                    (ROOT/'subscription.json').unlink(missing_ok=True)
-                    return perform(action, city, switch, lan, ts)
             return perform(action, city, switch, lan, ts)
+
 
 
 def try_lock(file):
@@ -1203,6 +1158,8 @@ if __name__=='__main__':
     try:
         if sys.argv[1:]==['secure-profile']:
             secure_profile()
+            # Remove only the obsolete 1.4.2 subscription cache on upgrade.
+            (ROOT/'subscription.json').unlink(missing_ok=True)
             sys.exit(0)
         if sys.argv[1:]==['stop']:
             check_cli()

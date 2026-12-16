@@ -224,45 +224,30 @@ class Live(unittest.TestCase):
                 self.assertEqual(b.quantum_setting(),state)
                 cli.assert_called_once_with('config','show')
 
-    def test_cached_subscription(self):
-        live=dict(email='user@example.org',subscription='Premium',devices='10',expires='2030-06-30')
-        partial=dict(email=live['email'])
-        with patch.object(b,'read_license',side_effect=[live,partial,{},dict(email='other@example.org'),partial]):
-            self.assertEqual(b.account_details(),live)
-            path=self.root/'subscription.json'
-            self.assertEqual(path.stat().st_mode & 0o777,0o600)
-            self.assertNotIn(live['email'],path.read_text())
-            cached=b.account_details()
-            self.assertGreater(cached.pop('cached_at'),0)
-            self.assertEqual(cached,live)
+    def test_account_requires_disconnect(self):
+        self.has.return_value=False
+        with patch.object(b,'read_license') as read, patch.object(b,'cli_status') as status:
+            status.return_value={'mode':'online'}
+            with self.assertRaisesRegex(RuntimeError,'Disconnect'):
+                b.account_details()
+            status.return_value={'mode':'offline'}
+            self.has.return_value=True
+            with self.assertRaisesRegex(RuntimeError,'Disconnect'):
+                b.account_details()
+            self.has.return_value=False
+            self.run.return_value='active'
+            with self.assertRaisesRegex(RuntimeError,'Disconnect'):
+                b.account_details()
+            read.assert_not_called()
+
+    def test_account_live_only(self):
+        self.has.return_value=False
+        with patch.object(b,'read_license',side_effect=[{'subscription':'Premium'},{}]) as read, patch.object(b,'cli_status') as status:
+            status.return_value={'mode':'login'}
             self.assertEqual(b.account_details(),{})
-            self.assertEqual(b.account_details(),dict(email='other@example.org'))
-            self.assertFalse(path.exists())
-            self.assertEqual(b.account_details(),partial)
-
-    def test_subscription_refresh(self):
-        premium=dict(email='user@example.org',subscription='Premium',devices='10')
-        free=dict(email=premium['email'],subscription='Free')
-        partial=dict(email=premium['email'])
-        with patch.object(b,'read_license',side_effect=[premium,free,partial,partial,partial]):
-            b.account_details()
-            self.assertEqual(b.account_details(),free)
-            cached=b.account_details()
-            cached.pop('cached_at')
-            self.assertEqual(cached,free)
-            path=self.root/'subscription.json'
-            path.chmod(0o644)
-            self.assertEqual(b.account_details(),partial)
-            path.chmod(0o600)
-            path.write_text('{')
-            self.assertEqual(b.account_details(),partial)
-
-    def test_sign_in_and_out_invalidate_subscription(self):
-        import contextlib
-        with contextlib.chdir(self.root), patch.object(b.os,'geteuid',return_value=0), patch.object(b,'secure_profile'), patch.object(b,'perform') as perform:
-            for action in ('login','logout'):
-                path=self.root/'subscription.json'
-                path.write_text('{}')
-                b.main(action)
-                self.assertFalse(path.exists())
-                self.assertEqual(perform.call_args.args[0],action)
+            read.assert_not_called()
+            status.return_value={'mode':'offline'}
+            self.assertEqual(b.account_details(),{'subscription':'Premium'})
+            self.assertEqual(b.account_details(),{})
+            self.assertEqual(read.call_count,2)
+            self.assertFalse((self.root/'subscription.json').exists())

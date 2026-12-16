@@ -237,7 +237,11 @@ class Window(Gtk.ApplicationWindow):
         box.add(access)
         self.account_button=NavigationRow('Account details')
         self.account_button.connect('clicked',self.open_account)
-        box.add(self.account_button)
+        self.account_button.set_sensitive(False)
+        # A sensitive wrapper receives hover events when the row is disabled.
+        self.account_row=Gtk.EventBox(visible_window=False)
+        self.account_row.add(self.account_button)
+        box.add(self.account_row)
         self.build_account()
         self.connect('hide',self.hide_account)
         box.add(Gtk.Separator(margin_top=6,margin_bottom=13))
@@ -342,7 +346,13 @@ class Window(Gtk.ApplicationWindow):
             field.set_text('—')
         self.account_note.set_text('')
 
+    def can_view_account(self):
+        return (not self.busy and self.info.get('mode')=='offline'
+                and self.info.get('guard') is False)
+
     def open_account(self,*_):
+        if not self.can_view_account():
+            return
         self.clear_account()
         self.set_title('Account details')
         self.navigation.set_tooltip_text('Back to Settings')
@@ -383,10 +393,7 @@ class Window(Gtk.ApplicationWindow):
             if key in ('status','devices'):
                 field.get_parent().set_visible(bool(data.get(key)))
         note=''
-        if 'cached_at' in data:
-            stamp=time.strftime('%b %d, %Y at %H:%M',time.localtime(data['cached_at']))
-            note=f'Saved subscription details\nLast updated {stamp}'
-        elif not data:
+        if not data:
             note='Account details unavailable. Go back and reopen to retry.'
         elif self.email and not any(data.get(key) for key in self.account_fields):
             note='Signed in. Subscription details are unavailable.'
@@ -1280,11 +1287,18 @@ class Window(Gtk.ApplicationWindow):
                 with patch.object(self,'confirm',return_value=False), patch(__name__+'.worker') as launch:
                     self.quantum.set_active(True)
                     assert not self.quantum.get_active() and not launch.called
+                    assert not self.account_button.is_sensitive()
+                    assert 'Disconnect' in self.account_row.get_tooltip_text()
+                    self.account_button.clicked()
+                    for guard in (True,None):
+                        self.show_state(dict(mode='offline',guard=guard))
+                        self.account_button.clicked()
+                    launch.assert_not_called()
+                    self.show_state(dict(mode='offline',guard=False))
+                    assert self.account_button.is_sensitive() and not self.account_row.get_tooltip_text()
                     self.account_button.clicked()
                     launch.assert_called_once()
                 assert helper('account')==['/usr/bin/pkexec','/usr/lib/avm/account-view']
-                self.account_ready(self.account_generation,dict(email='name@example.org',subscription='Premium',cached_at=1700000000))
-                assert 'Last updated' in self.account_note.get_text()
                 self.account_ready(self.account_generation,dict(email='name@example.org'))
                 assert self.reveal.get_sensitive() and 'name@example.org' not in self.email_label.get_text()
                 assert self.account_note.get_text().startswith('Signed in.')
@@ -1295,7 +1309,7 @@ class Window(Gtk.ApplicationWindow):
                 assert not self.account_note.get_text()
             elif step==10:
                 assert self.account.get_mapped() and height==self.compact_height
-                assert not self.logout.get_sensitive() and '@example.org' not in self.email_label.get_text()
+                assert self.logout.get_sensitive() and '@example.org' not in self.email_label.get_text()
                 self.reveal.clicked()
                 assert self.email_label.get_text()==self.email
                 self.old_account_generation=self.account_generation
@@ -1313,8 +1327,10 @@ class Window(Gtk.ApplicationWindow):
                     assert self.logout.get_sensitive()
                     self.logout.clicked()
                     assert not self.smoke_actions
-                    self.navigation.clicked()
+                    pending=self.account_generation
                 self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+                self.account_ready(pending,dict(email='late@example.org'))
+                assert self.pages.get_visible_child()==self.settings and not self.email
                 print('Account navigation, privacy, sign-out and reconnect cancellation verified')
                 self.navigation.clicked()
             else:
@@ -1473,7 +1489,6 @@ class Window(Gtk.ApplicationWindow):
             return
         if info['mode'] in ('login','install','external') and self.info.get('mode')!=info['mode']:
             self.profiles.reset()
-            self.hide_account()
         self.info=info.copy()
         self.info.pop("started",None)
         mode=info['mode']
@@ -1531,8 +1546,15 @@ class Window(Gtk.ApplicationWindow):
         self.icon.set_from_icon_name(status_icon,Gtk.IconSize.DIALOG)
         self.tray.set_icon_full(status_icon,title+' · '+detail.split('\n')[0])
         self.quantum.set_sensitive(self.can_change_quantum())
-        self.account_button.set_sensitive(mode in ('online','offline') and not self.busy)
-        self.logout.set_sensitive(mode=='offline' and guard is False)
+        available=self.can_view_account()
+        self.account_button.set_sensitive(available)
+        self.logout.set_sensitive(available)
+        hint=None if available else 'Disconnect the VPN to view account details.'
+        self.account_row.set_tooltip_text(hint)
+        self.account_row.set_above_child(not available)
+        self.account_button.get_accessible().set_description(hint or '')
+        if not available:
+            self.hide_account()
         self.logout.set_tooltip_text(None if self.logout.get_sensitive() else 'Disconnect before signing out.')
         self.update.set_visible(bool(info.get('update')) and mode=='offline')
         prefix='Update CLI to '
