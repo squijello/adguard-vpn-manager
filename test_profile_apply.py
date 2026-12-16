@@ -157,3 +157,26 @@ class Live(unittest.TestCase):
         for action in ('account','quantum'):
             with self.assertRaises(ValueError):
                 control.validated([action])
+
+    def test_quantum_write_failed_verification(self):
+        request=dict(self.request,before='off',after='on',mode='offline',guard=False)
+        with patch.object(b,'require_disconnected'), patch.object(b,'quantum_setting',
+                side_effect=['off',RuntimeError('bad read'),'on','off']), patch.object(b,'profile_cli') as cli:
+            with self.assertRaisesRegex(RuntimeError,'bad read'):
+                b.change_quantum(request)
+            self.assertEqual(cli.call_args_list,[call('config','set-post-quantum',v) for v in ('on','off')])
+
+    def test_quantum_monitor_private(self):
+        import io, os, json
+        reader,writer=os.pipe()
+        os.write(writer,b'Q')
+        os.close(writer)
+        with os.fdopen(reader) as stream, tempfile.TemporaryFile() as lock, patch('sys.stdin',stream), \
+                patch('sys.stdout',new_callable=io.StringIO) as out, patch.object(b,'poll_snapshot',return_value={'mode':'offline'}), \
+                patch.object(b,'profile_cli',return_value='DNS upstream: private\nPost-quantum: on') as cli:
+            b.monitor(lock,None)
+            cli.assert_called_once_with('config','show')
+            events=[json.loads(line) for line in out.getvalue().splitlines()]
+            for event in events:
+                event.pop('started',None)
+            self.assertEqual(events,[{'mode':'offline'},{'quantum':'on'},{'mode':'offline'}])

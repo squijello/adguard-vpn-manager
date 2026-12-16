@@ -644,9 +644,10 @@ def account_details():
     for line in raw.splitlines():
         name, _, value = line.strip().partition(':')
         name, value = name.strip().lower(), value.strip()
+        name = name.removeprefix('your ').removeprefix('adguard vpn ')
         if not value or not value.isprintable():
             continue
-        if name in ('email','e-mail','account','account email','user','logged in as','login'):
+        if name in ('email','e-mail','account','account email','user email','user','logged in as','login','email address'):
             if len(value) <= 254 and re.fullmatch(r'[^\s@]+@[^\s@]+', value):
                 result['email'] = value
         elif name in ('type','license type','subscription type','subscription','license','plan'):
@@ -655,7 +656,7 @@ def account_details():
         elif name in ('status','license status','subscription status'):
             if value.lower() in ('active','valid','expired','inactive','cancelled','canceled','suspended'):
                 result['status'] = value
-        elif name in ('expires','expiration date','expires on','valid until','expiry date','license expires','subscription expires','expiration'):
+        elif name in ('expires','expiration date','expires on','valid until','expiry date','license expires','subscription expires','expiration','subscription expiration date','license expiration date','expires at'):
             if len(value)<=48 and re.fullmatch(r'[A-Za-z0-9 ,.:/+\-]+',value):
                 result['expires'] = value
     return result

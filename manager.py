@@ -52,7 +52,7 @@ import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
 gi.require_version('Gdk','3.0')
-from gi.repository import Gdk
+from gi.repository import Gdk, Pango
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 import dialogs
@@ -88,6 +88,9 @@ def worker(fn,*args):
 class NavigationRow(Gtk.Button):
     def __init__(self, text):
         super().__init__(relief=Gtk.ReliefStyle.NONE)
+        style=Gtk.CssProvider()
+        style.load_from_data(b'button { min-height: 22px; padding: 1px 5px; }')
+        self.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         row=Gtk.Box(spacing=6)
         self.caption=Gtk.Label(xalign=0)
         self.set_label(text)
@@ -170,7 +173,7 @@ class Window(Gtk.ApplicationWindow):
         self.row(self.summary,'Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
         self.start.connect('notify::active',self.autostart)
-        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3)
         self.settings.add(box)
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
         self.catalog=[]
@@ -291,7 +294,7 @@ class Window(Gtk.ApplicationWindow):
         self.reveal=Gtk.ToggleButton(label='Reveal',sensitive=False)
         self.reveal.connect('toggled',self.display_email)
         self.email_label=self.row(box,'Email',self.reveal)
-        self.email_label.set_ellipsize(3)
+        self.email_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.email_label.set_max_width_chars(18)
         box.add(Gtk.Separator())
         self.account_fields={}
@@ -331,6 +334,7 @@ class Window(Gtk.ApplicationWindow):
         self.pages.set_visible_child(self.account)
         self.account.get_vadjustment().set_value(0)
         self.navigation.grab_focus()
+        self.email_label.set_text('Email')
         self.account_note.set_text('Reading account details…')
         worker(self.read_account,self.account_generation)
 
@@ -393,6 +397,9 @@ class Window(Gtk.ApplicationWindow):
                      guard=self.info.get('guard'),lan=self.network[0],tailscale=self.network[1])
         if request['mode']=='online' and not self.confirm('Reconnect to apply this change?',
                 'The VPN will briefly disconnect. The kill switch will stay on during the change.','Apply and reconnect'):
+            return
+        if (not self.can_change_quantum() or self.info['mode']!=request['mode']
+                or self.info.get('guard')!=request['guard']):
             return
         self.busy=True
         self.panel.set_sensitive(False)
@@ -1249,7 +1256,16 @@ class Window(Gtk.ApplicationWindow):
                 assert self.settings.get_mapped() and not self.email
                 self.account_ready(self.old_account_generation,dict(email='late@example.org'))
                 assert not self.email and not self.reveal.get_active()
-                print('Account navigation, privacy and reconnect cancellation verified')
+                from unittest.mock import patch
+                self.show_state(dict(mode='offline',guard=False))
+                with patch(__name__+'.worker'), patch.object(self,'confirm',return_value=False):
+                    self.account_button.clicked()
+                    assert self.logout.get_sensitive()
+                    self.logout.clicked()
+                    assert not self.smoke_actions
+                    self.navigation.clicked()
+                self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+                print('Account navigation, privacy, sign-out and reconnect cancellation verified')
                 self.navigation.clicked()
             else:
                 assert self.summary.get_mapped() and self.get_title()=='AdGuard VPN Manager'
