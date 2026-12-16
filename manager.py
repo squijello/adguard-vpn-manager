@@ -58,6 +58,8 @@ from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 import dialogs
 
 def helper(action, *args):
+    if action == 'account':
+        return ['/usr/bin/pkexec','/usr/lib/avm/account-view']
     if action == 'profile-read':
         return ['/usr/bin/pkexec','/usr/lib/avm/profile-view']
     if action in ('allow','revoke'):
@@ -312,7 +314,7 @@ class Window(Gtk.ApplicationWindow):
         self.email_label.set_max_width_chars(18)
         box.add(Gtk.Separator())
         self.account_fields={}
-        for key,title in [('subscription','Subscription'),('status','Status'),('expires','Expires')]:
+        for key,title in [('subscription','Subscription'),('status','Status'),('devices','Simultaneous devices'),('expires','Valid until')]:
             value=Gtk.Label(xalign=1,wrap=True,max_width_chars=19)
             self.row(box,title,value)
             self.account_fields[key]=value
@@ -348,6 +350,8 @@ class Window(Gtk.ApplicationWindow):
         self.pages.set_visible_child(self.account)
         self.account.get_vadjustment().set_value(0)
         self.navigation.grab_focus()
+        for key in ('status','devices'):
+            self.account_fields[key].get_parent().hide()
         self.email_label.set_text('Email')
         self.account_note.set_text('Reading account details…')
         worker(self.read_account,self.account_generation)
@@ -369,8 +373,24 @@ class Window(Gtk.ApplicationWindow):
         self.reveal.set_sensitive(bool(self.email))
         self.display_email()
         for key,field in self.account_fields.items():
-            field.set_text(data.get(key,'—'))
-        self.account_note.set_text('' if data else 'Account details unavailable. Go back and reopen to retry.')
+            value=data.get(key,'—')
+            if key=='expires':
+                try:
+                    value=time.strftime('%B %d, %Y',time.strptime(value,'%Y-%m-%d'))
+                except ValueError:
+                    pass
+            field.set_text(value)
+            if key in ('status','devices'):
+                field.get_parent().set_visible(bool(data.get(key)))
+        note=''
+        if 'cached_at' in data:
+            stamp=time.strftime('%b %d, %Y at %H:%M',time.localtime(data['cached_at']))
+            note=f'Saved subscription details\nLast updated {stamp}'
+        elif not data:
+            note='Account details unavailable. Go back and reopen to retry.'
+        elif self.email and not any(data.get(key) for key in self.account_fields):
+            note='Signed in. Subscription details are unavailable.'
+        self.account_note.set_text(note)
 
     def hide_account(self,*_):
         if self.pages.get_visible_child()==self.account:
@@ -1262,7 +1282,17 @@ class Window(Gtk.ApplicationWindow):
                     assert not self.quantum.get_active() and not launch.called
                     self.account_button.clicked()
                     launch.assert_called_once()
-                self.account_ready(self.account_generation,dict(email='verylongaddress@example.org',subscription='Unlimited',status='Active',expires='2027-12-30'))
+                assert helper('account')==['/usr/bin/pkexec','/usr/lib/avm/account-view']
+                self.account_ready(self.account_generation,dict(email='name@example.org',subscription='Premium',cached_at=1700000000))
+                assert 'Last updated' in self.account_note.get_text()
+                self.account_ready(self.account_generation,dict(email='name@example.org'))
+                assert self.reveal.get_sensitive() and 'name@example.org' not in self.email_label.get_text()
+                assert self.account_note.get_text().startswith('Signed in.')
+                assert all(field.get_text()=='—' for field in self.account_fields.values())
+                self.account_ready(self.account_generation,dict(email='verylongaddress@example.org',subscription='Premium',devices='10',expires='2030-06-30'))
+                assert self.account_fields['devices'].get_text()=='10'
+                assert not self.account_fields['status'].get_parent().get_visible()
+                assert not self.account_note.get_text()
             elif step==10:
                 assert self.account.get_mapped() and height==self.compact_height
                 assert not self.logout.get_sensitive() and '@example.org' not in self.email_label.get_text()

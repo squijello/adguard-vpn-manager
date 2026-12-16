@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import lru_cache
+from datetime import date
 import hashlib
 import select
 import stat
@@ -639,11 +640,85 @@ def change_quantum(request):
 
 
 def account_details():
+    # Called under the account lock. Never infer identity from an old snapshot.
+    live = read_license()
+    email = live.get('email')
+    path = ROOT / 'subscription.json'
+    if not email:
+        return live
+    identity = hashlib.sha256(email.encode()).hexdigest()
+    fields = ('subscription', 'devices', 'status', 'expires')
+    if 'subscription' in live:
+        snapshot = dict(identity=identity, updated=int(time.time()),
+                        fields={key:live[key] for key in fields if key in live})
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w',dir=ROOT,delete=False) as out:
+                temp = Path(out.name)
+                json.dump(snapshot,out)
+            os.replace(temp,path)
+        except OSError:
+            # A cache failure must not hide a successful live result.
+            if temp:
+                temp.unlink(missing_ok=True)
+        return live
+
+    try:
+        st = path.lstat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) != 0o600 or st.st_size > 4096):
+            return live
+        snapshot = json.loads(path.read_text())
+        if snapshot['identity'] != identity:
+            path.unlink(missing_ok=True)
+            return live
+        details = snapshot['fields']
+        stamp = snapshot['updated']
+        if (type(stamp) is not int or not 0 < stamp <= time.time()
+                or not isinstance(details,dict) or 'subscription' not in details
+                or not all(k in fields and isinstance(v,str) and v.isprintable()
+                           and len(v)<=48 for k,v in details.items())):
+            return live
+        if not any(k in live for k in fields):
+            return dict(live, **details, cached_at=stamp)
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
+    return live
+
+
+def read_license():
     # Never forward raw CLI output (including errors) to the desktop.
-    raw = ANSI.sub('', profile_cli('license'))
+    # The CLI can identify the account even when its license query fails.
+    check_cli()
+    try:
+        reply = sp.run([CLI, 'license'], input='', text=True, env=ENV, timeout=45,
+                       stdout=sp.PIPE, stderr=sp.STDOUT)
+    except (OSError, ValueError, sp.SubprocessError):
+        raise RuntimeError('Could not read account details.') from None
+    raw = ANSI.sub('', reply.stdout)
+    failed = reply.returncode != 0 or 'failed to get license information' in raw.lower()
     result = {}
     for line in raw.splitlines():
-        name, _, value = line.strip().partition(':')
+        line = line.strip()
+        plan = re.fullmatch(r'You are using the (premium|free|unlimited|limited|trial|paid) version', line, re.I)
+        if plan:
+            result['subscription'] = plan[1].capitalize()
+            continue
+        devices = re.fullmatch(r'Up to ([1-9][0-9]{0,3}) devices? simultaneously', line, re.I)
+        if devices:
+            result['devices'] = devices[1]
+            continue
+        expiry = re.fullmatch(r'Your subscription is valid until ([0-9]{4}-[0-9]{2}-[0-9]{2})', line, re.I)
+        if expiry:
+            try:
+                result['expires'] = date.fromisoformat(expiry[1]).isoformat()
+            except ValueError:
+                pass
+            continue
+        login = re.fullmatch(r'Logged in as\s+([^\s]+)', line, re.I)
+        if login:
+            line = 'Email: ' + login[1]
+        name, _, value = line.partition(':')
         name, value = name.strip().lower(), value.strip()
         name = name.removeprefix('your ').removeprefix('adguard vpn ')
         if not value or not value.isprintable():
@@ -660,6 +735,8 @@ def account_details():
         elif name in ('expires','expiration date','expires on','valid until','expiry date','license expires','subscription expires','expiration','subscription expiration date','license expiration date','expires at'):
             if len(value)<=48 and re.fullmatch(r'[A-Za-z0-9 ,.:/+\-]+',value):
                 result['expires'] = value
+    if failed:
+        return {'email': result['email']} if 'email' in result else {}
     return result
 
 
@@ -856,13 +933,19 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
     os.chdir(ROOT)
-    if action in ('profile-read','account'):
+    if action == 'account':
+        with open('account.lock','a') as account:
+            if not try_lock(account):
+                raise RuntimeError('Account busy. Try again.')
+            print(json.dumps(account_details()))
+        return
+    if action == 'profile-read':
         # A slow viewer must never reserve the command lock. Serialize it
         # against profile saves only. Save always rechecks the live snapshot.
         with open('editor.lock', 'a') as editor:
             if not try_lock(editor):
                 raise RuntimeError('Another VPN command is running. No change was made.')
-            print(json.dumps(account_details() if action == 'account' else edit_profile(action, None)))
+            print(json.dumps(edit_profile(action, None)))
         return
     if action in ('profile-save', 'profile-apply', 'quantum'):
         raw = sys.stdin.buffer.read(vpn_profile.LIMIT + 1)
@@ -889,6 +972,12 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         with foreground(lock, command):
             if action not in ('status','network','guard'):
                 os.utime(command.fileno())
+            if action in ('login','logout'):
+                with open('account.lock','a') as account:
+                    if not try_lock(account):
+                        raise RuntimeError('Account busy. Try again. No change was made.')
+                    (ROOT/'subscription.json').unlink(missing_ok=True)
+                    return perform(action, city, switch, lan, ts)
             return perform(action, city, switch, lan, ts)
 
 

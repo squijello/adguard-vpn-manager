@@ -6,6 +6,7 @@ from unittest.mock import patch, call
 import xml.etree.ElementTree as ET
 
 import access
+import account_view
 import backend as b
 import profile_view
 import control
@@ -22,6 +23,15 @@ class Permissions(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     control.validated([arg])
 
+    def test_account_viewer(self):
+        self.assertEqual(account_view.view([]),['/usr/lib/avm/backend','account'])
+        for action in ('logout','quantum','profile-save','account','--help',''):
+            with self.assertRaises(ValueError):
+                account_view.view([action])
+        node=ET.parse('io.github.squijello.avm.policy').find("action[@id='io.github.squijello.avm.account']")
+        self.assertEqual(node.find('annotate').text,'/usr/lib/avm/account-view')
+        self.assertEqual([v.text for v in node.find('defaults')],['auth_admin']*3)
+
     def test_view_policy(self):
         action = ET.parse('io.github.squijello.avm.policy').find("action[@id='io.github.squijello.avm.view']")
         self.assertEqual(action.find('annotate').text,'/usr/lib/avm/profile-view')
@@ -36,7 +46,8 @@ class Permissions(unittest.TestCase):
             if(check({...viewer,lookup:()=>'/usr/lib/avm/'+path},subject))process.exit(3);
         if(check({...viewer,id:'io.github.squijello.avm.control'},subject))process.exit(4);
         """
-        subprocess.run(['node','-e',harness+access.policy('desktop')+tests],check=True)
+        for script in (tests,tests.replace('avm.view','avm.account').replace('profile-view','account-view')):
+            subprocess.run(['node','-e',harness+access.policy('desktop')+script],check=True)
 
 
 class Live(unittest.TestCase):
@@ -148,12 +159,37 @@ class Live(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 b.quantum_setting()
 
+    def license_reply(self, text, code=0):
+        reply=subprocess.CompletedProcess([],code,stdout=text)
+        with patch.object(b,'check_cli') as check, patch.object(b.sp,'run',return_value=reply) as cli:
+            result=b.read_license()
+            check.assert_called_once_with()
+            cli.assert_called_once_with([b.CLI,'license'],input='',text=True,env=b.ENV,timeout=45,
+                                        stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+            return result
+
+    def test_sentence_license(self):
+        text=('Logged in as name@example.org\nYou are using the PREMIUM version\n'
+              'Up to 10 devices simultaneously\nYour subscription is valid until 2030-06-30\n')
+        self.assertEqual(self.license_reply(text),dict(email='name@example.org',
+                         subscription='Premium',devices='10',expires='2030-06-30'))
+        self.assertNotIn('expires',self.license_reply(text.replace('06-30','02-30')))
+        self.assertEqual(self.license_reply(text+'Failed to get license information'),
+                         {'email':'name@example.org'})
+
+    def test_partial_license(self):
+        for code in (0,1):
+            text='Logged in as name@example.org\nFailed to get license information\n'
+            self.assertEqual(self.license_reply(text,code),{'email':'name@example.org'})
+        self.assertEqual(self.license_reply('Logged in as name@example.org\nStatus: Active',1),
+                         {'email':'name@example.org'})
+        self.assertEqual(self.license_reply('Failed to get license information',1),{})
+
     def test_account(self):
-        with patch.object(b,'profile_cli',return_value='Email: name@example.org\nLicense type: Unlimited\nLicense key: private\nStatus: Active\nExpiration date: 2027-12-30') as cli:
-            self.assertEqual(b.account_details(),dict(email='name@example.org',subscription='Unlimited',status='Active',expires='2027-12-30'))
-            cli.assert_called_once_with('license')
-        with patch.object(b,'profile_cli',return_value='License: private\nEmail: invalid\nStatus: unknown'):
-            self.assertEqual(b.account_details(),{})
+        for login in ('Email: name@example.org','Logged in as \x1b[32mname@example.org\x1b[0m'):
+            raw=login+'\nLicense type: Unlimited\nLicense key: private\nStatus: Active\nExpiration date: 2027-12-30'
+            self.assertEqual(self.license_reply(raw),dict(email='name@example.org',subscription='Unlimited',status='Active',expires='2027-12-30'))
+        self.assertEqual(self.license_reply('License: private\nEmail: invalid\nStatus: unknown'),{})
         for action in ('account','quantum'):
             with self.assertRaises(ValueError):
                 control.validated([action])
@@ -187,3 +223,46 @@ class Live(unittest.TestCase):
             with patch.object(b,'profile_cli',return_value=raw) as cli:
                 self.assertEqual(b.quantum_setting(),state)
                 cli.assert_called_once_with('config','show')
+
+    def test_cached_subscription(self):
+        live=dict(email='user@example.org',subscription='Premium',devices='10',expires='2030-06-30')
+        partial=dict(email=live['email'])
+        with patch.object(b,'read_license',side_effect=[live,partial,{},dict(email='other@example.org'),partial]):
+            self.assertEqual(b.account_details(),live)
+            path=self.root/'subscription.json'
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+            self.assertNotIn(live['email'],path.read_text())
+            cached=b.account_details()
+            self.assertGreater(cached.pop('cached_at'),0)
+            self.assertEqual(cached,live)
+            self.assertEqual(b.account_details(),{})
+            self.assertEqual(b.account_details(),dict(email='other@example.org'))
+            self.assertFalse(path.exists())
+            self.assertEqual(b.account_details(),partial)
+
+    def test_subscription_refresh(self):
+        premium=dict(email='user@example.org',subscription='Premium',devices='10')
+        free=dict(email=premium['email'],subscription='Free')
+        partial=dict(email=premium['email'])
+        with patch.object(b,'read_license',side_effect=[premium,free,partial,partial,partial]):
+            b.account_details()
+            self.assertEqual(b.account_details(),free)
+            cached=b.account_details()
+            cached.pop('cached_at')
+            self.assertEqual(cached,free)
+            path=self.root/'subscription.json'
+            path.chmod(0o644)
+            self.assertEqual(b.account_details(),partial)
+            path.chmod(0o600)
+            path.write_text('{')
+            self.assertEqual(b.account_details(),partial)
+
+    def test_sign_in_and_out_invalidate_subscription(self):
+        import contextlib
+        with contextlib.chdir(self.root), patch.object(b.os,'geteuid',return_value=0), patch.object(b,'secure_profile'), patch.object(b,'perform') as perform:
+            for action in ('login','logout'):
+                path=self.root/'subscription.json'
+                path.write_text('{}')
+                b.main(action)
+                self.assertFalse(path.exists())
+                self.assertEqual(perform.call_args.args[0],action)

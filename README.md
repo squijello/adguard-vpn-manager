@@ -4,16 +4,16 @@ A GTK desktop app for the AdGuard VPN command-line client. Search for a city, ch
 
 **Independent community project.** This application uses its own artwork. It is unaffiliated with AdGuard and has no endorsement from AdGuard. The vendor CLI is installed separately and is subject to its own terms.
 
-## Install 1.4.1
+## Install 1.4.2
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. The desktop tests used Zorin OS 18.2 on x86-64. Tailscale and a home network are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.1/adguard-vpn-manager_1.4.1_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.1/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.2/adguard-vpn-manager_1.4.2_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.2/SHA256SUMS) to the same directory. For upgrades, choose **Quit interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.1_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.2_all.deb
 ```
 
 The checksum checks file integrity. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -47,7 +47,7 @@ Select the gear in the upper-left corner of the title bar. Settings opens in the
 
 **Post-quantum encryption** reads the AdGuard CLI preference. Changing it requires administrator approval. When connected, confirm a brief interruption to reconnect with the kill switch in place. If the new tunnel cannot be verified, the manager attempts to restore the previous setting and connection and retains the kill switch. Check the connection before browsing after an error.
 
-**Account details** requests administrator approval to read the shared profile’s license information on demand. Unavailable fields show a dash. Reveal shows the email until you hide it or leave this view. Manage account opens AdGuard in your browser. Disconnect before signing out. Signing out affects everyone using the manager profile.
+**Account details** reads the shared profile’s license information each time it opens. If AdGuard identifies the same account but cannot return subscription details, the page shows saved information and its last update time. If lookup only works while disconnected, open the page once while already disconnected to populate the cache. The manager never disconnects to do this. Viewing requires administrator approval unless you grant passwordless viewing. Unavailable fields show a dash. Reveal shows the email until you hide it or leave this view. Manage account opens AdGuard in your browser. Disconnect before signing out. Signing out affects everyone using the manager profile.
 
 ### Moving from a previous installation
 
@@ -65,7 +65,7 @@ In Settings open Passwordless controls and choose Allow or Revoke. Authenticate 
     sudo /usr/lib/avm/access allow
     sudo /usr/lib/avm/access revoke
 
-Choose one command. This permission persists across upgrades. Earlier grants do not include viewing DNS and websites. Choose Allow again to add viewing. AVM preloads settings into memory for up to five minutes on enrolled sessions and verifies them again before writing. Quit and reopen after changing permission. Any program in the enrolled active local account can view DNS settings and private website lists, check status, start or stop the machine-wide VPN and turn off the firewall guard. Only enroll a trusted account. The rule checks the polkit subject and exact control executable. Other accounts and inactive or remote sessions retain normal authorization. Account actions, enrollment, CLI installation and updates use separate privileged paths. Revoke before deleting or renaming the user. Already running monitors must exit to end their existing authorization. Package removal deletes the generated rules.
+Choose one command. This permission persists across upgrades. Grants made before 1.4.2 do not include account viewing. Choose Allow again to add it. AVM preloads settings into memory for up to five minutes on enrolled sessions and verifies them again before writing. Quit and reopen after changing permission. Any program in the enrolled active local account can read the full account email and subscription, view DNS settings and private website lists, check status, start or stop the machine-wide VPN and turn off the firewall guard. Only enroll a trusted account. The rule checks the polkit subject and exact control executable. Other accounts and inactive or remote sessions retain normal authorization. Signing in and out, enrollment, CLI installation and updates use separate privileged paths. Revoke before deleting or renaming the user. Already running monitors must exit to end their existing authorization. Package removal deletes the generated rules.
 
 ## DNS and website exclusions
 
@@ -127,7 +127,7 @@ Starting with 1.0.6, open **Settings → Check for updates** to query GitHub imm
 
 When upgrading from 1.0.5 or earlier with the VPN connected, the old firewall remains in place. AVM reports its kill switch as off until the new rules can be verified. With the tunnel online, turn the kill switch on in AVM to apply and verify the new policy. Check `avm status` before relying on it.
 
-At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.4.1. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
+At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.4.2. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 

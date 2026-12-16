@@ -1,8 +1,8 @@
-Settings has more space between controls, aligned navigation rows and a smaller footer with the version beside Check for updates.
+Account details now recognizes the Linux CLI’s email, subscription, device limit and expiration date. It checks AdGuard when you open the page and shows saved details with a timestamp if the same account is confirmed but subscription lookup fails.
 
-The window opens taller when space permits. On shorter displays, Settings scrolls within the window. Switching pages keeps the same window size.
+If the lookup only succeeds while disconnected, open Account details once while already disconnected to save a copy. The manager never disconnects to refresh these details.
 
-This update leaves your VPN configuration and permissions unchanged.
+To add account viewing to an existing passwordless grant, choose Settings → Passwordless controls → Allow and restart the interface. Any app in that active local session can then read the full email and subscription. Signing out still requires administrator approval.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Choose Settings → Check for updates in AdGuard VPN Manager and approve the ins
 For a manual upgrade, quit the interface from the tray first. Download the package and SHA256SUMS to the same directory and run
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.1_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.2_all.deb
 ```
 
-[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.1/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.1/SECURITY.md)
+[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.2/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.2/SECURITY.md)

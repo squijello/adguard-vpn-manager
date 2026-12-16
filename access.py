@@ -15,7 +15,9 @@ def policy(user):
     if (((action.id === "io.github.squijello.avm.control" &&
           action.lookup("program") === "/usr/lib/avm/control") ||
          (action.id === "io.github.squijello.avm.view" &&
-          action.lookup("program") === "/usr/lib/avm/profile-view")) &&
+          action.lookup("program") === "/usr/lib/avm/profile-view") ||
+         (action.id === "io.github.squijello.avm.account" &&
+          action.lookup("program") === "/usr/lib/avm/account-view")) &&
         subject.local && subject.active && subject.user === %s) {
         return polkit.Result.YES;
     }

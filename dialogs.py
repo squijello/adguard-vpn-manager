@@ -63,10 +63,10 @@ def section(box, title, text):
 def permissions(parent):
     dialog, body = sheet(parent, 'Passwordless controls')
     section(body, 'What you allow',
-            'Any app in your active local account can check VPN status, connect or disconnect, '
-            'and view DNS settings and website lists. It can also turn off the kill switch.')
+            'Any app in your active local session can control the VPN, turn off the kill switch, '
+            'and read DNS settings, website lists, your full account email and subscription details.')
     section(body, 'What still requires approval',
-            'Saving DNS or website changes, managing your account, installing updates and changing permissions.')
+            'Saving VPN settings, signing in or out, installing updates and changing permissions.')
     body.add(Gtk.Separator())
     body.add(label('After changing access, choose Quit Interface from the tray and reopen AdGuard VPN Manager.'))
     dialog.add_button('Revoke', 1)
