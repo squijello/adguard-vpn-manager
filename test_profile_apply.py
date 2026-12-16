@@ -210,7 +210,16 @@ class Live(unittest.TestCase):
         with os.fdopen(reader) as stream, tempfile.TemporaryFile() as lock, patch('sys.stdin',stream), \
                 patch('sys.stdout',new_callable=io.StringIO) as out, patch.object(b,'poll_snapshot',return_value={'mode':'offline'}), \
                 patch.object(b,'profile_cli',return_value='DNS upstream: private\nPost-quantum: on') as cli:
-            b.monitor(lock,None)
+            from concurrent.futures import Future
+            from unittest.mock import Mock
+            def completed(fn):
+                result=Future()
+                result.set_result(fn())
+                return result
+            pool=Mock()
+            pool.submit.side_effect=completed
+            b.monitor(lock,pool)
+            pool.submit.assert_called_once_with(b.quantum_setting)
             cli.assert_called_once_with('config','show')
             events=[json.loads(line) for line in out.getvalue().splitlines()]
             for event in events:

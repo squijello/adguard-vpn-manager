@@ -77,7 +77,43 @@ def install_cli():
     check_cli()
 
 
+def settings_read(command, timeout):
+    """Serialize identical CLI reads across helpers without taking the VPN lock."""
+    step = vpn_profile.READ_STEPS[command]
+    deadline = time.monotonic() + timeout
+    # Names come only from the fixed read allowlist. No settings data is stored.
+    name = 'read-' + '-'.join(command) + '.lock'
+    with (ROOT / name).open('a') as lock:
+        while not try_lock(lock):
+            if time.monotonic() >= deadline:
+                raise sp.TimeoutExpired(command, timeout)
+            time.sleep(0.05)
+        for attempt in range(2):
+            check_cli()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise sp.TimeoutExpired(command, timeout)
+            # A connected CLI can take over 25 seconds. Reserve at most ten
+            # seconds for recovery instead of halving the usual 45-second limit.
+            budget = remaining if attempt else remaining - min(10, remaining / 2)
+            try:
+                reply = sp.run([CLI, *command], input='', capture_output=True,
+                               text=True, env=ENV, timeout=budget)
+            except sp.TimeoutExpired:
+                if attempt:
+                    raise
+            else:
+                if reply.returncode == 0 and reply.stdout.strip():
+                    return reply.stdout.strip()
+                if attempt:
+                    raise RuntimeError(f'AdGuard could not read {step}.')
+            # Only repeat a failed read. Discard partial output from either stream.
+            time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+
+
 def run(*args, check=True, data=None, timeout=25, merge=False, umask=-1):
+    if args[0] == CLI and args[1:] in vpn_profile.READ_STEPS:
+        return settings_read(args[1:], timeout)
     if args[0] == CLI:
         check_cli()
     p = sp.run(args, input=data, stdout=sp.PIPE, stderr=sp.STDOUT if merge else sp.PIPE, text=True, env=ENV, timeout=timeout, umask=umask)
@@ -1024,13 +1060,15 @@ def refresh_path(info,cache,pool):
 
 
 def watch(lock):
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    # Leave the existing two slots available for tunnel probes and city lookup.
+    with ThreadPoolExecutor(max_workers=3) as pool:
         monitor(lock,pool)
 
 
 def monitor(lock,pool):
     cache={}
     catalog=None
+    quantum=None
     requested=False
     fd=sys.stdin.fileno()
     requests=[fd] if stat.S_ISFIFO(os.fstat(fd).st_mode) else []
@@ -1066,6 +1104,13 @@ def monitor(lock,pool):
                     rows=[]
                 print(json.dumps(dict(catalog=rows)),flush=True)
                 catalog=None
+            if quantum is not None and quantum.done():
+                try:
+                    value=quantum.result()
+                except (OSError,RuntimeError,ValueError,sp.SubprocessError):
+                    value=None
+                quantum=None
+                print(json.dumps(dict(quantum=value)),flush=True)
             print(json.dumps(dict(info,started=started)),flush=True)
         except BrokenPipeError:
             with open(os.devnull,'w') as sink:
@@ -1073,21 +1118,14 @@ def monitor(lock,pool):
             return
         # The monitor accepts only fixed, read-only requests.
         # The query rechecks the live firewall and interface after a disconnect.
-        delay=0.5 if 'probe' in cache or catalog is not None else 8
+        delay=0.5 if 'probe' in cache or catalog is not None or quantum is not None else 8
         if select.select(requests,[],[],delay)[0]:
             command=os.read(fd,1)
             if command==b'L':
                 requested=catalog is None
             elif command==b'Q':
-                value=None
-                if try_lock(lock):
-                    try:
-                        value=quantum_setting()
-                    except (RuntimeError, OSError):
-                        pass
-                    finally:
-                        fcntl.flock(lock,fcntl.LOCK_UN)
-                print(json.dumps(dict(quantum=value)),flush=True)
+                if quantum is None:
+                    quantum=pool.submit(quantum_setting)
             else:
                 return
 

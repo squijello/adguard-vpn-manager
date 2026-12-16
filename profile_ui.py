@@ -357,7 +357,9 @@ class Controller:
         parent = self.parent
         self.loading = False
         saving = action in ('profile-save', 'profile-apply')
-        if action == 'preload' and data is None and self.waiting:
+        # An unenrolled preload skipped the helper. A failed real read has
+        # already used its retry budget, so do not start another batch.
+        if action == 'preload' and data is None and error is None and self.waiting:
             if parent.busy:
                 self.waiting = False
             else:
