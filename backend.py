@@ -540,15 +540,29 @@ def apply_connected(request):
     new = vpn_profile.validate(request['after'])
     if new['mode'] == 'selective' and not new['selective']:
         raise ValueError('Add a website before using Selective mode.')
+    def apply():
+        vpn_profile.save(ROOT, profile_cli, old, new, read_profile)
+
+    def recover(committed):
+        if committed:
+            vpn_profile.save(ROOT, profile_cli, new, old, read_profile)
+        if read_profile() != old or vpn_profile.expected(ROOT) not in (None, old):
+            raise RuntimeError('Previous settings could not be verified.')
+
+    if old != read_profile() or vpn_profile.expected(ROOT) not in (None, old):
+        raise RuntimeError('Profile changed. Reopen settings.')
+    if old == new:
+        return old
+    reconnect_edit(request, apply, recover)
+    return new
+
+
+def reconnect_edit(request, apply, recover):
     key = tunnel_key()
     if not key or 'table inet adguard_killswitch' in run('nft','list','tables').splitlines():
         raise RuntimeError('Connection changed. Reopen settings.')
     previous = session(key)
     location((ROOT/'city').read_text().strip())
-    if old != read_profile() or vpn_profile.expected(ROOT) not in (None, old):
-        raise RuntimeError('Profile changed. Reopen settings.')
-    if old == new:
-        return old
     temporary = not has_guard_table()
     if request.get('guard') is not (not temporary):
         raise RuntimeError('Connection changed. Reopen settings.')
@@ -560,16 +574,13 @@ def apply_connected(request):
     committed = False
     try:
         stop_for_edit()
-        vpn_profile.save(ROOT, profile_cli, old, new, read_profile)
+        apply()
         committed = True
         restart_profile(previous)
     except Exception:
         try:
             stop_for_edit()
-            if committed:
-                vpn_profile.save(ROOT, profile_cli, new, old, read_profile)
-            if read_profile() != old or vpn_profile.expected(ROOT) not in (None, old):
-                raise RuntimeError('Previous settings could not be verified.')
+            recover(committed)
             restart_profile(previous)
         except Exception:
             # Do not leave an unverified tunnel available via the tun0 exception.
@@ -579,7 +590,75 @@ def apply_connected(request):
         raise RuntimeError('Apply failed. Previous settings and tunnel restored. Kill switch retained.') from None
     if temporary:
         guard(False)
+
+
+def quantum_setting():
+    raw = ANSI.sub('', profile_cli('config', 'show'))
+    values = re.findall(r'(?im)^[ \t]*post[- ]quantum[^:\n]*:[ \t]*(on|off|enabled|disabled|not set)[ \t]*$', raw)
+    if len(values) != 1:
+        raise RuntimeError('Cannot verify post-quantum encryption with this CLI.')
+    return {'enabled':'on', 'disabled':'off'}.get(values[0].lower(), values[0].lower())
+
+
+def set_quantum(value):
+    if value not in ('on', 'off'):
+        raise ValueError('Invalid encryption preference.')
+    profile_cli('config', 'set-post-quantum', value)
+    if quantum_setting() != value:
+        raise RuntimeError('Could not verify post-quantum encryption.')
+
+
+def change_quantum(request):
+    old, new = request['before'], request['after']
+    if (old not in ('on','off','not set') or new not in ('on','off') or old == new
+            or request['lan'] not in ('off','on') or request['tailscale'] not in ('off','auto')
+            or type(request['guard']) is not bool):
+        raise ValueError('Invalid encryption request.')
+    if quantum_setting() != old:
+        raise RuntimeError('Setting changed. Reopen settings. No change was made.')
+
+    def recover(committed):
+        # The CLI can fail after writing the preference.
+        if quantum_setting() != old:
+            set_quantum('off' if old == 'not set' else old)
+
+    if request['mode'] == 'online':
+        verify_profile()
+        reconnect_edit(request, lambda: set_quantum(new), recover)
+    elif request['mode'] == 'offline' and not request['guard']:
+        require_disconnected()
+        try:
+            set_quantum(new)
+        except Exception:
+            recover(False)
+            raise
+    else:
+        raise RuntimeError('Connection changed. No change was made.')
     return new
+
+
+def account_details():
+    # Never forward raw CLI output (including errors) to the desktop.
+    raw = ANSI.sub('', profile_cli('license'))
+    result = {}
+    for line in raw.splitlines():
+        name, _, value = line.strip().partition(':')
+        name, value = name.strip().lower(), value.strip()
+        if not value or not value.isprintable():
+            continue
+        if name in ('email','e-mail','account','account email','user','logged in as','login'):
+            if len(value) <= 254 and re.fullmatch(r'[^\s@]+@[^\s@]+', value):
+                result['email'] = value
+        elif name in ('type','license type','subscription type','subscription','license','plan'):
+            if value.lower() in ('free','limited','unlimited','premium','paid','trial','adguard vpn unlimited','adguard vpn free'):
+                result['subscription'] = value
+        elif name in ('status','license status','subscription status'):
+            if value.lower() in ('active','valid','expired','inactive','cancelled','canceled','suspended'):
+                result['status'] = value
+        elif name in ('expires','expiration date','expires on','valid until','expiry date','license expires','subscription expires','expiration'):
+            if len(value)<=48 and re.fullmatch(r'[A-Za-z0-9 ,.:/+\-]+',value):
+                result['expires'] = value
+    return result
 
 
 def edit_profile(action, request):
@@ -609,13 +688,17 @@ def change_profile(action, request):
         return apply_connected(request)
     if action == 'profile-read':
         return read_profile()
+    require_disconnected()
+    return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'], read_profile)
+
+
+def require_disconnected():
     tables = run('nft', 'list', 'tables').splitlines()
     if (has_guard_table(tables) or 'table inet adguard_killswitch' in tables
             or Path('/sys/class/net/tun0').exists()
             or run('systemctl', 'show', '-p', 'ActiveState', '--value', UNIT) not in ('inactive', 'failed')
             or cli_status()['mode'] not in ('offline', 'login')):
         raise RuntimeError('Disconnect before saving settings.')
-    return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'], read_profile)
 
 
 def routing_status(info):
@@ -771,15 +854,15 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
         raise ValueError('Administrator authorization and a valid switch are required.')
     secure_profile()
     os.chdir(ROOT)
-    if action == 'profile-read':
+    if action in ('profile-read','account'):
         # A slow viewer must never reserve the command lock. Serialize it
         # against profile saves only. Save always rechecks the live snapshot.
         with open('editor.lock', 'a') as editor:
             if not try_lock(editor):
                 raise RuntimeError('Another VPN command is running. No change was made.')
-            print(json.dumps(edit_profile(action, None)))
+            print(json.dumps(account_details() if action == 'account' else edit_profile(action, None)))
         return
-    if action in ('profile-save', 'profile-apply'):
+    if action in ('profile-save', 'profile-apply', 'quantum'):
         raw = sys.stdin.buffer.read(vpn_profile.LIMIT + 1)
         if len(raw) > vpn_profile.LIMIT:
             raise ValueError('Profile too large.')
@@ -788,7 +871,10 @@ def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
             if not try_lock(editor):
                 raise RuntimeError('Another VPN command is running. No change was made.')
             with foreground(lock, command):
-                print(json.dumps(edit_profile(action, request)))
+                if action == 'quantum':
+                    print(json.dumps(change_quantum(request)))
+                else:
+                    print(json.dumps(edit_profile(action, request)))
         return
     if action=='locations':
         print(json.dumps(location_list()))
@@ -939,13 +1025,25 @@ def monitor(lock,pool):
             with open(os.devnull,'w') as sink:
                 os.dup2(sink.fileno(),sys.stdout.fileno())
             return
-        # Reuse the authorized monitor for a single fixed, read-only request.
+        # The monitor accepts only fixed, read-only requests.
         # The query rechecks the live firewall and interface after a disconnect.
         delay=0.5 if 'probe' in cache or catalog is not None else 8
         if select.select(requests,[],[],delay)[0]:
-            if os.read(fd,1)!=b'L':
+            command=os.read(fd,1)
+            if command==b'L':
+                requested=catalog is None
+            elif command==b'Q':
+                value=None
+                if try_lock(lock):
+                    try:
+                        value=quantum_setting()
+                    except (RuntimeError, OSError):
+                        pass
+                    finally:
+                        fcntl.flock(lock,fcntl.LOCK_UN)
+                print(json.dumps(dict(quantum=value)),flush=True)
+            else:
                 return
-            requested=catalog is None
 
 
 def perform(action, city, switch, lan='on', ts='auto'):

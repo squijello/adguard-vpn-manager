@@ -109,3 +109,51 @@ class Live(unittest.TestCase):
         with self.assertRaises(ValueError):
             b.apply_connected(dict(self.request,after=dict(EDIT,selective=[])))
         self.run.assert_not_called()
+
+    def test_quantum_reconnect(self):
+        request=dict(self.request,before='off',after='on',mode='online',guard=False)
+        self.has.return_value=False
+        with patch.object(b,'profile_cli',side_effect=['Post-quantum: off','','Post-quantum: on']) as cli:
+            self.assertEqual(b.change_quantum(request),'on')
+            cli.assert_any_call('config','set-post-quantum','on')
+        self.verify.assert_called_once()
+        self.assertEqual(self.guard.call_args_list,[call(True,'on','auto'),call(False)])
+        self.save.assert_not_called()
+
+    def test_quantum_recovery(self):
+        request=dict(self.request,before='on',after='off',mode='online')
+        self.verify.side_effect=[RuntimeError(),{'mode':'online'}]
+        with patch.object(b,'quantum_setting',side_effect=['on','off','off','on']), patch.object(b,'profile_cli') as cli:
+            with self.assertRaisesRegex(RuntimeError,'tunnel restored'):
+                b.change_quantum(request)
+            self.assertEqual(cli.call_args_list,[call('config','set-post-quantum',v) for v in ('off','on')])
+        self.guard.assert_not_called()
+
+    def test_quantum_stale(self):
+        with patch.object(b,'quantum_setting',return_value='off'):
+            with self.assertRaisesRegex(RuntimeError,'changed'):
+                b.change_quantum(dict(self.request,before='on',after='off',mode='online'))
+        self.key.assert_not_called()
+
+    def test_quantum_offline(self):
+        request=dict(self.request,before='off',after='on',mode='offline',guard=False)
+        with patch.object(b,'require_disconnected') as check, patch.object(b,'profile_cli',side_effect=[
+                'Post-quantum cryptography: OFF','','Post-quantum cryptography: ON']):
+            self.assertEqual(b.change_quantum(request),'on')
+            check.assert_called_once()
+        self.run.assert_not_called()
+
+    def test_quantum_unsupported(self):
+        with patch.object(b,'profile_cli',return_value='Mode: tun'):
+            with self.assertRaises(RuntimeError):
+                b.quantum_setting()
+
+    def test_account(self):
+        with patch.object(b,'profile_cli',return_value='Email: name@example.org\nLicense type: Unlimited\nLicense key: private\nStatus: Active\nExpiration date: 2027-12-30') as cli:
+            self.assertEqual(b.account_details(),dict(email='name@example.org',subscription='Unlimited',status='Active',expires='2027-12-30'))
+            cli.assert_called_once_with('license')
+        with patch.object(b,'profile_cli',return_value='License: private\nEmail: invalid\nStatus: unknown'):
+            self.assertEqual(b.account_details(),{})
+        for action in ('account','quantum'):
+            with self.assertRaises(ValueError):
+                control.validated([action])
