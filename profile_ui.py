@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 import subprocess as sp
 
-from gi.repository import Gtk, GLib
+from gi.repository import Gtk, GLib, GObject
 import vpn_profile as profile
 import dialogs
 
@@ -21,7 +21,7 @@ class Editor(Gtk.Dialog):
         self.before = before
         self.lists = {key: set(before[key]) for key in profile.MODES}
         self.set_default_size(485, -1)
-        self.add_button('Cancel', Gtk.ResponseType.CANCEL)
+        self.add_button('Cancel', Gtk.ResponseType.CANCEL).set_tooltip_text('Discard unsaved DNS and website changes.')
         self.save = self.add_button('Save', Gtk.ResponseType.OK)
         self.save.get_style_context().add_class('suggested-action')
         self.set_default_response(Gtk.ResponseType.CANCEL)
@@ -32,11 +32,15 @@ class Editor(Gtk.Dialog):
         box.add(pages)
         def page(title):
             child = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, border_width=12)
-            pages.append_page(child, Gtk.Label(label=title))
+            tab = Gtk.Label(label=title)
+            tab.set_tooltip_text('Choose how to resolve domain names.' if title == 'DNS' else
+                                 'Choose which sites use or bypass the VPN.')
+            pages.append_page(child, tab)
             return child
 
         dns = page('DNS')
-        dns.add(dialogs.label('DNS provider', heading=True))
+        provider_label = dialogs.label('DNS provider', heading=True)
+        dns.add(provider_label)
         self.provider = Gtk.ComboBoxText()
         self.provider.append('system', 'System DNS')
         for key, name in profile.PRESETS.items():
@@ -63,7 +67,8 @@ class Editor(Gtk.Dialog):
         self.provider.set_active_id('system' if before['system'] else 'custom' if custom else before['dns'])
 
         sites = page('Website exclusions')
-        sites.add(dialogs.label('Website routing', heading=True))
+        mode_label = dialogs.label('Website routing', heading=True)
+        sites.add(mode_label)
         self.mode = Gtk.ComboBoxText()
         self.mode.append('general', 'General — listed sites bypass the VPN')
         self.mode.append('selective', 'Selective — only listed sites use the VPN')
@@ -103,7 +108,6 @@ class Editor(Gtk.Dialog):
             self.remove_button.set_sensitive(selection.count_selected_rows() > 0))
         self.ack = Gtk.CheckButton(label='Acknowledge these website exclusions')
         self.ack.set_no_show_all(True)
-        self.ack.set_tooltip_text('Show a green split arrow for this entire list when the kill switch is active.')
         sites.add(self.ack)
         self.ack_hint = dialogs.label('Green split arrow with the kill switch on. Bypassed sites still see your real IP.')
         self.ack_hint.set_no_show_all(True)
@@ -121,9 +125,26 @@ class Editor(Gtk.Dialog):
         self.entry.connect('activate', self.add_site)
         self.mode.set_active_id(before['mode'])
         self.online = parent.info.get('mode') == 'online'
+        readonly = 'Wait for the VPN to finish connecting or disconnecting before editing.'
+        dialogs.hint(self.provider, 'Choose the DNS service to use while connected.', readonly)
+        self.provider.bind_property('tooltip-text', provider_label, 'tooltip-text', GObject.BindingFlags.SYNC_CREATE)
+        dialogs.hint(self.address, 'Enter the DNS server IP or full TLS or HTTPS address.', readonly)
+        self.mode.set_tooltip_text('General bypasses listed sites. Selective routes only listed sites through the VPN.')
+        dialogs.hint(self.entry, 'Enter a domain or use *.example.org for subdomains. Press Enter to add it.', readonly)
+        dialogs.hint(add, 'Add this domain to the current list. Save to apply it.', readonly)
+        self.search.set_tooltip_text('Filter this list without changing its contents.')
+        self.view.set_tooltip_text('Select a site to remove it from this list.')
+        dialogs.hint(self.remove_button, 'Remove the selected site from this list.',
+                     lambda w: 'Select a site to remove.' if w.get_parent().is_sensitive() else readonly)
+        dialogs.hint(self.clear_button, 'Remove every site in this mode, including sites hidden by the search.',
+                     lambda w: 'This list is empty.' if w.get_parent().is_sensitive() else readonly)
+        dialogs.hint(self.ack, 'Show a green split arrow for this list. Acknowledging it does not change routing.',
+                     lambda w: 'Clear the search to review the full list.' if self.save.get_sensitive() else readonly)
+        dialogs.hint(self.save, 'Save these settings for the next connection.', readonly)
         if self.online:
             self.message.set_text('Saving will reconnect the VPN with the kill switch active.')
             self.save.set_label('Save and reconnect')
+            self.save.set_tooltip_text('Save the changes and briefly reconnect with the kill switch active.')
         elif parent.info.get('mode') != 'offline' or parent.info.get('guard') is not False:
             self.message.set_text('View only. Wait for a stable connection or a verified disconnect.')
             pages.get_nth_page(0).set_sensitive(False)
@@ -134,10 +155,15 @@ class Editor(Gtk.Dialog):
             # Keep the list selector and search usable for inspection.
             self.mode.set_tooltip_text('Preview either list.')
             self.save.set_sensitive(False)
+            for control in (self.provider, self.address, self.entry, add, self.ack,
+                            self.remove_button, self.clear_button, self.view):
+                control.set_tooltip_text(readonly)
         else:
+            self.save.set_tooltip_text('Save these settings for the next connection.')
             self.message.set_text('Changes apply on your next connection.')
 
         self.ack.connect('toggled', self.update_save)
+        self.mode.bind_property('tooltip-text', mode_label, 'tooltip-text', GObject.BindingFlags.SYNC_CREATE)
         self.provider.connect('changed', self.update_save)
         self.address.connect('changed', self.update_save)
         self.entry.connect('changed', self.update_save)
@@ -153,11 +179,14 @@ class Editor(Gtk.Dialog):
         only_ack = unchanged and self.ack.get_active() != self.was_acknowledged
         if only_ack:
             self.save.set_label('Save')
+            self.save.set_tooltip_text('Change only the indicator without reconnecting.')
             self.message.set_text('Only the indicator changes for this computer. The VPN will not reconnect.')
         elif self.online:
             self.save.set_label('Save and reconnect')
+            self.save.set_tooltip_text('Save the changes and briefly reconnect with the kill switch active.')
             self.message.set_text('Saving will reconnect the VPN with the kill switch active.')
         else:
+            self.save.set_tooltip_text('Save these settings for the next connection.')
             self.message.set_text('Changes apply on your next connection.')
 
     def provider_changed(self, combo):

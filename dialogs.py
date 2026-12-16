@@ -3,6 +3,18 @@ from gi.repository import Gtk, Pango
 import updates
 
 
+def hint(widget, text, disabled='Wait for the current operation to finish.'):
+    """Keep native GTK hover and keyboard help in sync with sensitivity."""
+    def refresh(control, previous=None):
+        if previous is not None and not ((previous ^ control.get_state_flags()) & Gtk.StateFlags.INSENSITIVE):
+            return
+        value = text if control.is_sensitive() else disabled
+        control.set_tooltip_text(value(control) if callable(value) else value)
+
+    widget.connect('state-flags-changed', refresh)
+    refresh(widget)
+
+
 def label(text, *, heading=False, width=52):
     widget = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=width)
     widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -33,12 +45,21 @@ def message(parent, title, detail, *, action=None, warning=False, error=False, d
             child.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
             child.set_xalign(0)
     if action:
-        dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+        dialog.add_button('Cancel', Gtk.ResponseType.CANCEL).set_tooltip_text('Return without making changes.')
         primary = dialog.add_button(action, Gtk.ResponseType.OK)
+        primary.set_tooltip_text({
+            'Sign out': 'Sign out of the shared VPN account on this computer.',
+            'Clear list': 'Remove every site in this mode, including hidden results. Save to apply.',
+            'Use Selective mode': 'Route only listed sites through the VPN.',
+            'Apply and reconnect': 'Restart the VPN with the new encryption setting.',
+            'Install': 'Install the AdGuard VPN command-line client for this computer.',
+            'Update': 'Update the shared AdGuard VPN command-line client.',
+            'Verify': 'Check the AdGuard signature before securing the installation.',
+        }.get(action, 'Confirm this action.'))
         primary.get_style_context().add_class('destructive-action' if destructive else 'suggested-action')
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
     else:
-        dialog.add_button('Close', Gtk.ResponseType.CLOSE)
+        dialog.add_button('Close', Gtk.ResponseType.CLOSE).set_tooltip_text('Dismiss this message.')
         dialog.set_default_response(Gtk.ResponseType.CLOSE)
     return dialog
 
@@ -49,7 +70,7 @@ def sheet(parent, title):
     body = dialog.get_content_area()
     body.set_border_width(16)
     body.set_spacing(14)
-    dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+    dialog.add_button('Cancel', Gtk.ResponseType.CANCEL).set_tooltip_text('Return without making changes.')
     return dialog, body
 
 
@@ -69,8 +90,8 @@ def permissions(parent):
             'Saving VPN settings, signing in or out, installing updates and changing permissions.')
     body.add(Gtk.Separator())
     body.add(label('After changing access, choose Quit Interface from the tray and reopen AdGuard VPN Manager.'))
-    dialog.add_button('Revoke', 1)
-    dialog.add_button('Allow', 2)
+    dialog.add_button('Revoke', 1).set_tooltip_text('Require approval again for VPN controls and viewing private settings.')
+    dialog.add_button('Allow', 2).set_tooltip_text('Let apps in your active local session control the VPN and read account and website details.')
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
     return dialog
 
@@ -111,10 +132,13 @@ def update(parent, installed, target, notes):
     if updates.version(target):
         link = Gtk.LinkButton.new_with_label(updates.RELEASES + target, 'Full release notes on GitHub')
         link.set_halign(Gtk.Align.START)
+        link.set_tooltip_text('Open the complete release notes in your browser.')
         body.add(link)
     body.add(Gtk.Separator())
     body.add(label('AVM downloads the package and a temporary GitHub signature verifier. '
                    'Administrator approval is required. Only the interface restarts.'))
-    dialog.add_button('Update', Gtk.ResponseType.OK).get_style_context().add_class('suggested-action')
+    install = dialog.add_button('Update', Gtk.ResponseType.OK)
+    install.set_tooltip_text('Verify and install the manager update, then restart the interface.')
+    install.get_style_context().add_class('suggested-action')
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
     return dialog

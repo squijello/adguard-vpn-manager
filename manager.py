@@ -52,7 +52,7 @@ import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
 gi.require_version('Gdk','3.0')
-from gi.repository import Gdk, Pango
+from gi.repository import Gdk, Pango, GObject
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 import dialogs
@@ -166,13 +166,15 @@ class Window(Gtk.ApplicationWindow):
         self.primary.get_style_context().add_class('suggested-action')
         self.primary.connect('clicked',self.primary_clicked)
         self.action='status'
+        self.primary.set_tooltip_text('Waiting for the VPN status.')
         for widget in [self.indicator,self.title_label,self.detail,self.primary,Gtk.Separator()]:
             self.summary.pack_start(widget,False,False,0)
         self.prefer_guard=prefs.get('guard',True)
         self.kill=Gtk.Switch(active=self.prefer_guard)
         self.start=Gtk.Switch(active=AUTO.exists())
-        self.kill.set_tooltip_text('Block direct internet traffic if the VPN drops. Review exceptions in Settings.')
-        self.start.set_tooltip_text('Connect in the tray after you sign in to your desktop.')
+        dialogs.hint(self.kill, 'Block direct internet traffic if the VPN drops. Review exceptions in Settings.',
+                     'Wait for a stable connection or disconnect to change the kill switch.')
+        dialogs.hint(self.start, 'Connect in the tray after you sign in to your desktop.')
         self.row(self.summary,'Kill switch',self.kill)
         self.row(self.summary,'Connect at login',self.start)
         self.guard_signal=self.kill.connect('notify::active',self.change_guard)
@@ -203,24 +205,28 @@ class Window(Gtk.ApplicationWindow):
         box.add(self.picker(self.city))
         self.saved_city=self.city.get_text()
         self.city.connect('activate',self.apply_location)
-        self.city.set_tooltip_text('Choose a location or type a city and press Enter. Switching reconnects the VPN.')
+        dialogs.hint(self.city, 'Choose a location or type a city and press Enter. Switching reconnects the VPN.',
+                     'Wait for a stable VPN connection or disconnect before choosing a location.')
+        self.city.bind_property('tooltip-text',self.location_label,'tooltip-text',GObject.BindingFlags.SYNC_CREATE)
         self.city_signal=self.city.connect('changed',self.city_changed)
         self.quantum=Gtk.Switch(sensitive=False)
         self.quantum_value=None
         self.quantum_signal=self.quantum.connect('notify::active',self.change_quantum)
         self.quantum_label=self.row(box,'Post-quantum encryption',self.quantum)
         self.quantum.get_parent().set_margin_top(control_gap)
-        self.quantum_label.set_tooltip_text('Adds protection against future quantum computing threats. May slightly increase connection establishment time.')
+        self.quantum.set_tooltip_text('Waiting for the AdGuard encryption setting.')
         box.add(Gtk.Separator(margin_top=14,margin_bottom=14))
         box.add(Gtk.Label(label='<b>Kill switch exceptions</b>',use_markup=True,xalign=0,margin_bottom=8))
         self.network=(prefs.get('lan','on'),prefs.get('tailscale','auto'))
         self.lan=Gtk.Switch(active=self.network[0]=='on')
-        self.lan.set_tooltip_text('Allow direct access to private networks, local DNS and device discovery. Turning this off can interrupt local DNS.')
+        dialogs.hint(self.lan, 'Allow direct access to private networks, local DNS and device discovery. Turning this off can interrupt local DNS.',
+                     'Wait for a stable VPN status before changing exceptions.')
         self.tail=Gtk.ComboBoxText()
         self.tail.append('auto','Auto')
         self.tail.append('off','Off')
         self.tail.set_active_id(self.network[1])
-        self.tail.set_tooltip_text('Auto allows the running Tailscale service and its network. Off removes those exceptions without stopping Tailscale.')
+        dialogs.hint(self.tail, 'Auto allows the running Tailscale service and its network. Off removes those exceptions without stopping Tailscale.',
+                     'Wait for a stable VPN status before changing exceptions.')
         self.row(box,'Allow local network',self.lan)
         self.lan.get_parent().set_margin_bottom(control_gap)
         self.row(box,'Tailscale',self.tail)
@@ -229,15 +235,19 @@ class Window(Gtk.ApplicationWindow):
         box.add(Gtk.Separator(margin_top=12,margin_bottom=6))
         import profile_ui
         self.profile_button=NavigationRow('DNS and website exclusions')
+        dialogs.hint(self.profile_button, 'Choose a DNS provider and decide which websites use the VPN.',
+                     'Wait while the manager reads your settings.')
         self.profiles=profile_ui.Controller(self,helper,worker)
         self.profile_button.connect('clicked',self.profiles.open)
         box.add(self.profile_button)
         access=NavigationRow('Passwordless controls')
+        dialogs.hint(access, 'Allow or revoke passwordless VPN controls and access to account and website details.')
         access.connect('clicked',self.manage_access)
         box.add(access)
         self.account_button=NavigationRow('Account details')
         self.account_button.connect('clicked',self.open_account)
         self.account_button.set_sensitive(False)
+        self.account_button.set_tooltip_text('Waiting for the VPN status.')
         # A sensitive wrapper receives hover events when the row is disabled.
         self.account_row=Gtk.EventBox(visible_window=False)
         self.account_row.add(self.account_button)
@@ -250,7 +260,7 @@ class Window(Gtk.ApplicationWindow):
         about.set_opacity(0.72)
         footer.pack_start(about,True,True,0)
         self.check_button=Gtk.Button(label='Check for updates')
-        self.check_button.set_tooltip_text('Check GitHub for a new version of AdGuard VPN Manager')
+        self.check_button.set_tooltip_text('Waiting for the VPN status before checking for updates.')
         self.check_button.connect('clicked',self.manual_check)
         self.check_button.set_sensitive(False)
         self.checking_release=False
@@ -261,6 +271,8 @@ class Window(Gtk.ApplicationWindow):
         self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
                               self.lan,self.tail,access,self.account_button,self.quantum,self.logout)
         self.update=Gtk.Button()
+        dialogs.hint(self.update, 'Update the shared AdGuard VPN command-line client.',
+                     'Disconnect and allow internet access before updating the VPN client.')
         self.update.connect('clicked',self.update_clicked)
         self.panel.add(self.update)
         self.update.set_no_show_all(True)
@@ -268,6 +280,7 @@ class Window(Gtk.ApplicationWindow):
         self.available=''
         self.upgrading=False
         self.offer=Gtk.Button()
+        dialogs.hint(self.offer, 'Review the manager update before installing it.')
         self.offer.set_no_show_all(True)
         self.offer.connect('clicked',self.open_release)
         self.panel.add(self.offer)
@@ -275,10 +288,13 @@ class Window(Gtk.ApplicationWindow):
         menu=Gtk.Menu()
         for label,callback in [('Open AdGuard VPN Manager',self.present),('Quit Interface',app.quit)]:
             item=Gtk.MenuItem(label=label)
+            dialogs.hint(item, 'Show the VPN window.' if label.startswith('Open') else
+                         'Close the interface without disconnecting the VPN.')
             item.connect('activate',lambda _,fn=callback:fn())
             menu.append(item)
         self.quit_item=item
         self.tray_offer=Gtk.MenuItem()
+        dialogs.hint(self.tray_offer, 'Review the manager update before installing it.')
         self.tray_offer.set_no_show_all(True)
         self.tray_offer.connect('activate',self.open_release)
         menu.insert(self.tray_offer,1)
@@ -312,6 +328,7 @@ class Window(Gtk.ApplicationWindow):
         self.account_generation=0
         self.email=''
         self.reveal=Gtk.ToggleButton(label='Reveal',sensitive=False)
+        self.reveal.set_tooltip_text('The email address is unavailable.')
         self.reveal.connect('toggled',self.display_email)
         self.email_label=self.row(box,'Email',self.reveal)
         self.email_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
@@ -324,14 +341,19 @@ class Window(Gtk.ApplicationWindow):
             self.account_fields[key]=value
         self.account_note=Gtk.Label(wrap=True,max_width_chars=32)
         box.pack_start(self.account_note,True,True,0)
-        box.add(Gtk.LinkButton.new_with_label('https://my.adguard.com/','Manage account ↗'))
+        manage=Gtk.LinkButton.new_with_label('https://my.adguard.com/','Manage account ↗')
+        manage.set_tooltip_text('Open your AdGuard account in your browser.')
+        box.add(manage)
         self.logout=Gtk.Button(label='Sign out',sensitive=False)
+        self.logout.set_tooltip_text('Disconnect before signing out.')
         self.logout.connect('clicked',self.sign_out)
         box.add(self.logout)
 
     def display_email(self,*_):
         visible=self.reveal.get_active()
         self.reveal.set_label('Hide' if visible else 'Reveal')
+        self.reveal.set_tooltip_text(('Hide the account email.' if visible else 'Show the full account email.')
+                                     if self.email else 'The email address is unavailable.')
         email=self.email if visible else '••••••@••••••' if self.email else 'Email unavailable'
         self.email_label.set_text(email)
         self.email_label.set_tooltip_text(self.email if visible else None)
@@ -421,9 +443,18 @@ class Window(Gtk.ApplicationWindow):
         self.quantum_value=value
         with self.quantum.handler_block(self.quantum_signal):
             self.quantum.set_active(value=='on')
-        self.quantum.set_tooltip_text(self.quantum_label.get_tooltip_text() if value else
-                                      'Setting unavailable. Reopen Settings to retry.')
-        self.quantum.set_sensitive(self.can_change_quantum())
+        self.update_quantum_control()
+
+    def update_quantum_control(self):
+        enabled=self.can_change_quantum()
+        self.quantum.set_sensitive(enabled)
+        if self.quantum_value is None:
+            hint='Encryption setting unavailable. Reopen Settings to retry.'
+        elif not enabled:
+            hint='Wait for a stable connection or disconnect to change encryption.'
+        else:
+            hint='Use post-quantum protection when connecting. Changing this while connected requires a reconnect.'
+        self.quantum.set_tooltip_text(hint)
 
     def can_change_quantum(self):
         return (not self.busy and self.quantum_value in ('on','off') and
@@ -507,6 +538,9 @@ class Window(Gtk.ApplicationWindow):
         mode=self.info.get('mode')
         ready=mode=='online' or (mode=='offline' and self.info.get('guard') is False)
         self.check_button.set_sensitive(ready and not self.checking_release)
+        self.check_button.set_tooltip_text('An update check is already running.' if self.checking_release else
+            'Check GitHub for a new version of AdGuard VPN Manager.' if ready else
+            'Wait for a verified VPN connection or disconnect and allow internet access.')
 
     def manual_check(self,*_):
         if self.busy or not self.check_button.get_sensitive():
@@ -632,7 +666,8 @@ class Window(Gtk.ApplicationWindow):
         row.pack_start(entry,True,True,0)
         button=Gtk.MenuButton()
         button.set_image(Gtk.Image.new_from_icon_name('pan-down-symbolic',Gtk.IconSize.BUTTON))
-        button.set_tooltip_text('Choose a VPN location')
+        dialogs.hint(button, 'Browse or search available VPN locations.',
+                     'Wait for a stable VPN connection or disconnect before choosing a location.')
         button.get_accessible().set_name('Choose a VPN location')
         row.add(button)
         pop=Gtk.Popover.new(button)
@@ -641,6 +676,7 @@ class Window(Gtk.ApplicationWindow):
         box.set_border_width(10)
         pop.add(box)
         search=Gtk.SearchEntry(placeholder_text='Search city, country or code')
+        search.set_tooltip_text('Filter locations by city, country or country code.')
         box.add(search)
         view=Gtk.ScrolledWindow()
         view.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
@@ -652,6 +688,7 @@ class Window(Gtk.ApplicationWindow):
         note=Gtk.Label(wrap=True,max_width_chars=35,xalign=0)
         box.add(note)
         refresh=Gtk.Button(label='Retry')
+        refresh.set_tooltip_text('Try downloading the VPN location list again.')
         note.set_no_show_all(True)
         refresh.set_no_show_all(True)
         box.add(refresh)
@@ -674,6 +711,9 @@ class Window(Gtk.ApplicationWindow):
                     continue
                 item=Gtk.ListBoxRow()
                 item.destination=city
+                item.set_tooltip_text('Let AdGuard choose a location when connecting.' if city==locations.FASTEST
+                                      else 'Switch to this location now.' if entry==self.city and self.info.get('mode')=='online'
+                                      else 'Use this location on the next connection.')
                 line=Gtk.Box(spacing=8)
                 line.set_margin_top(6)
                 line.set_margin_bottom(6)
@@ -755,18 +795,23 @@ class Window(Gtk.ApplicationWindow):
         explain('Choose a location for this computer. The VPN account is shared and the kill switch starts on.')
         self.destination=Gtk.Entry(placeholder_text='Server city, for example Toronto')
         self.destination.set_max_length(63)
+        self.destination.set_tooltip_text('Enter a city or choose a location for your first connection.')
         self.destination.set_text(onboarding.legacy_city(Path('/usr/local/bin/vpn-on')) or locations.FASTEST)
         page.add(self.picker(self.destination))
         explain('Local network access is on by default. Local DNS requests may travel outside the VPN. Turning access off can interrupt local DNS.')
         self.setup_lan=Gtk.CheckButton(label='Allow local network access')
+        self.setup_lan.set_tooltip_text('Allow local devices and local DNS through the kill switch.')
         self.setup_lan.set_active(self.network[0]=='on')
         page.add(self.setup_lan)
         self.retire=Gtk.CheckButton(label='Disable previous VPN login service')
         self.retire.set_no_show_all(True)
+        dialogs.hint(self.retire, 'Stop the previous login service from starting another VPN session.',
+                     'Verify the existing AdGuard installation first.')
         page.add(self.retire)
         self.notice=Gtk.Label(xalign=0,wrap=True,max_width_chars=38)
         page.add(self.notice)
         self.next=Gtk.Button(label='Continue',height_request=42)
+        self.next.set_tooltip_text('Save these preferences and continue to the connection screen.')
         self.next.get_style_context().add_class('suggested-action')
         self.next.connect('clicked',self.finish_setup)
         page.add(self.next)
@@ -781,6 +826,7 @@ class Window(Gtk.ApplicationWindow):
             state=cli_trust.preflight()
         except (OSError,RuntimeError) as exc:
             self.cli_note.set_text(str(exc))
+            self.next.set_tooltip_text('Resolve the installation issue shown above before continuing.')
             self.next.set_sensitive(False)
             return None
         self.cli_note.set_text({
@@ -790,6 +836,8 @@ class Window(Gtk.ApplicationWindow):
         }[state])
         self.retire.set_sensitive(state!='review')
         self.next.set_label('Verify and secure CLI…' if state=='review' else 'Continue')
+        self.next.set_tooltip_text('Verify the existing AdGuard installation before continuing.' if state=='review'
+                                   else 'Save these preferences and continue to the connection screen.')
         return state
 
     def secure_setup(self):
@@ -798,6 +846,7 @@ class Window(Gtk.ApplicationWindow):
                 'Verify'):
             self.next.set_sensitive(False)
             self.cli_note.set_text('Verifying the AdGuard signature…')
+            self.next.set_tooltip_text('Wait for signature verification to finish.')
             worker(self.verify_setup)
 
     def verify_setup(self):
@@ -873,9 +922,23 @@ class Window(Gtk.ApplicationWindow):
     def smoke(self,app):
         try:
             from profile_ui import Editor
+
+            def check_hints(widget):
+                if isinstance(widget,(Gtk.Button,Gtk.Entry,Gtk.ComboBox,Gtk.Switch,Gtk.TreeView)):
+                    assert widget.get_tooltip_text(), (widget.get_name(),getattr(widget,'get_label',lambda:None)())
+                elif isinstance(widget,Gtk.Container):
+                    for child in widget.get_children():
+                        check_hints(child)
+
+            check_hints(self.panel)
+            for dialog in (dialogs.permissions(self),dialogs.update(self,VERSION,'2.0.1','Test'),
+                           dialogs.message(self,'Sign out?','Test',action='Sign out')):
+                check_hints(dialog.get_content_area())
+                dialog.destroy()
             sample=dict(dns='default',system=True,mode='general',general=[],selective=[])
             editor=Editor(self,sample)
             editor.show_all()
+            check_hints(editor.get_content_area())
             assert editor.result()==sample
             assert not editor.ack.get_visible()
             assert editor.provider.get_active_text()=="System DNS"
@@ -925,14 +988,20 @@ class Window(Gtk.ApplicationWindow):
             editor=Editor(self,sites)
             editor.show_all()
             assert editor.ack.get_visible() and not editor.ack.get_active()
+            assert 'Select a site' in editor.remove_button.get_tooltip_text()
+            editor.view.get_selection().select_path(Gtk.TreePath.new_from_indices([0]))
+            assert 'Remove the selected' in editor.remove_button.get_tooltip_text()
             editor.ack.set_active(True)
+            assert 'without reconnecting' in editor.save.get_tooltip_text()
             assert editor.save.get_label()=='Save' and editor.result()==sites
             editor.search.set_text('missing')
             assert editor.ack.get_active() and not editor.ack.get_sensitive()
+            assert 'Clear the search' in editor.ack.get_tooltip_text()
             editor.search.set_text('')
             editor.entry.set_text('another.org')
             editor.add_site()
             assert not editor.ack.get_active() and editor.save.get_label()=='Save and reconnect'
+            assert 'briefly reconnect' in editor.save.get_tooltip_text()
             editor.mode.set_active_id('selective')
             assert not editor.ack.get_visible()
             editor.destroy()
@@ -1016,6 +1085,7 @@ class Window(Gtk.ApplicationWindow):
             print('Launcher, icon names, tray assets and non-selectable status verified')
             if not self.auto:
                 self.setup_page()
+                check_hints(self.stack.get_visible_child())
                 assert self.stack.get_visible_child_name()=='setup' and not self.navigation.get_visible()
                 from unittest.mock import patch
                 with patch.object(cli_trust,"preflight",return_value="review"), patch.object(self,"confirm",return_value=False), patch.object(onboarding,"disable_startup") as disable:
@@ -1156,8 +1226,15 @@ class Window(Gtk.ApplicationWindow):
             self.show_state(dict(mode='offline',guard=False,update='1.8.3'))
             assert self.tray.get_icon()==self.icon.get_icon_name()[0]==APP_ID+'-offline'
             assert self.update.get_visible() and self.update.get_sensitive()
+            assert self.primary.get_tooltip_text().startswith('Connect to')
+            assert 'subscription' in self.account_button.get_tooltip_text()
             self.show_state(dict(mode='online',guard=False,city='Toronto',update='1.8.3'))
             assert not self.update.get_sensitive() and not self.kill.get_active()
+            assert self.primary.get_tooltip_text().startswith('Disconnect')
+            for control in (self.kill,self.start,self.quantum,self.lan,self.tail):
+                caption=control.get_parent().get_children()[0]
+                assert caption.get_tooltip_text()==control.get_tooltip_text() and caption.get_tooltip_text()
+            print('Control, label, connection and website editor tooltips verified')
             assert self.icon.get_icon_name()[0]==APP_ID+'-alert'
             for routing,protected,suffix in [('general',True,'-bypass'),('general',False,'-alert'),
                                               ('general',None,'-alert'),('selective',True,'-alert'),
@@ -1295,7 +1372,7 @@ class Window(Gtk.ApplicationWindow):
                         self.account_button.clicked()
                     launch.assert_not_called()
                     self.show_state(dict(mode='offline',guard=False))
-                    assert self.account_button.is_sensitive() and not self.account_row.get_tooltip_text()
+                    assert self.account_button.is_sensitive() and 'subscription' in self.account_row.get_tooltip_text()
                     self.account_button.clicked()
                     launch.assert_called_once()
                 assert helper('account')==['/usr/bin/pkexec','/usr/lib/avm/account-view']
@@ -1310,7 +1387,9 @@ class Window(Gtk.ApplicationWindow):
             elif step==10:
                 assert self.account.get_mapped() and height==self.compact_height
                 assert self.logout.get_sensitive() and '@example.org' not in self.email_label.get_text()
+                assert 'Show the full' in self.reveal.get_tooltip_text()
                 self.reveal.clicked()
+                assert 'Hide' in self.reveal.get_tooltip_text()
                 assert self.email_label.get_text()==self.email
                 self.old_account_generation=self.account_generation
                 event=Gdk.Event.new(Gdk.EventType.KEY_PRESS)
@@ -1373,6 +1452,8 @@ class Window(Gtk.ApplicationWindow):
     def row(parent,label,control):
         row=Gtk.Box()
         caption=Gtk.Label(label=label,xalign=0)
+        if isinstance(control,(Gtk.Switch,Gtk.ComboBox)):
+            control.bind_property('tooltip-text',caption,'tooltip-text',GObject.BindingFlags.SYNC_CREATE)
         row.pack_start(caption,True,True,0)
         row.add(control)
         parent.add(row)
@@ -1531,6 +1612,13 @@ class Window(Gtk.ApplicationWindow):
         self.display_network((info['lan'],info['tailscale']) if online and guard and 'lan' in info else self.network)
         self.action=action
         self.primary.set_label(label)
+        self.primary.set_tooltip_text({
+            'on':'Connect to the location selected in Settings.',
+            'off':'Disconnect the VPN and allow direct internet access.',
+            'login':'Sign in to the shared VPN account through your browser.',
+            'install':'Install the AdGuard VPN command-line client on this computer.',
+            'status':'Resolve the other VPN or firewall conflict before using these controls.' if mode=='external' else 'Refresh the VPN and firewall status.'
+        }[action])
         self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
         self.detail.set_tooltip_text('Requested location. Waiting for AdGuard to confirm.'
             if online and not info.get('city') and info.get('requested_location') else None)
@@ -1545,17 +1633,20 @@ class Window(Gtk.ApplicationWindow):
             status_icon=APP_ID+'-offline'
         self.icon.set_from_icon_name(status_icon,Gtk.IconSize.DIALOG)
         self.tray.set_icon_full(status_icon,title+' · '+detail.split('\n')[0])
-        self.quantum.set_sensitive(self.can_change_quantum())
+        self.update_quantum_control()
         available=self.can_view_account()
         self.account_button.set_sensitive(available)
         self.logout.set_sensitive(available)
-        hint=None if available else 'Disconnect the VPN to view account details.'
+        hint=('View subscription details or sign out of the shared VPN account.' if available else
+              'Sign in to view account details.' if mode in ('install','login') else
+              'Disconnect the VPN to view account details.')
+        self.account_button.set_tooltip_text(hint)
         self.account_row.set_tooltip_text(hint)
         self.account_row.set_above_child(not available)
         self.account_button.get_accessible().set_description(hint or '')
         if not available:
             self.hide_account()
-        self.logout.set_tooltip_text(None if self.logout.get_sensitive() else 'Disconnect before signing out.')
+        self.logout.set_tooltip_text('Sign out of the shared VPN account for everyone on this computer.' if available else 'Disconnect before signing out.')
         self.update.set_visible(bool(info.get('update')) and mode=='offline')
         prefix='Update CLI to '
         self.update.set_label(prefix+info.get('update',''))
@@ -1586,6 +1677,7 @@ class Window(Gtk.ApplicationWindow):
         self.busy=True
         if action!='switch':
             self.panel.set_sensitive(False)
+            self.primary.set_tooltip_text('Wait for the VPN operation to finish.')
         self.detail.set_tooltip_text(None)
         target=self.city.get_text()
         connecting='Connecting…' if target==locations.FASTEST else f'Connecting to {target}…'
@@ -1601,6 +1693,7 @@ class Window(Gtk.ApplicationWindow):
             self.title_label.set_markup('<span size="x-large" weight="bold">Switching location…</span>')
             self.tray.set_icon_full(APP_ID+'-switching','Switching location…')
             self.primary.set_label('Please wait…')
+            self.primary.set_tooltip_text('Wait for the VPN to finish switching locations.')
             destination=self.city.get_text()
             origin=display_location(self.info)
             route=f'{origin} → {destination}' if origin else destination
