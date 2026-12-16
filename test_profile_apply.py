@@ -180,3 +180,10 @@ class Live(unittest.TestCase):
             for event in events:
                 event.pop('started',None)
             self.assertEqual(events,[{'mode':'offline'},{'quantum':'on'},{'mode':'offline'}])
+
+    def test_quantum_inherited_defaults(self):
+        for state in ('on','off'):
+            raw=f'\tPost-quantum cryptography: Default ({state})\n\tProtocol: Default (auto)'
+            with patch.object(b,'profile_cli',return_value=raw) as cli:
+                self.assertEqual(b.quantum_setting(),state)
+                cli.assert_called_once_with('config','show')

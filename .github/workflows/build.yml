@@ -228,6 +228,7 @@ jobs:
               print('PROFILE',*args,'exit',p.returncode,' | '.join(lines)[:500])
               return result
           probe('config','show')
+          assert avm['quantum_setting']() in ('on','off')
           for value in ('on','off'):
               probe('config','set-post-quantum',value)
               probe('config','show')

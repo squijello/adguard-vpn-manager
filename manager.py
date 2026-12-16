@@ -380,11 +380,12 @@ class Window(Gtk.ApplicationWindow):
         self.quantum_value=value
         with self.quantum.handler_block(self.quantum_signal):
             self.quantum.set_active(value=='on')
-        self.quantum.set_tooltip_text({'not set':'Using the AdGuard default.',None:'Setting unavailable. Reopen Settings to retry.'}.get(value,self.quantum_label.get_tooltip_text()))
+        self.quantum.set_tooltip_text(self.quantum_label.get_tooltip_text() if value else
+                                      'Setting unavailable. Reopen Settings to retry.')
         self.quantum.set_sensitive(self.can_change_quantum())
 
     def can_change_quantum(self):
-        return (not self.busy and self.quantum_value in ('on','off','not set') and
+        return (not self.busy and self.quantum_value in ('on','off') and
                 (self.info.get('mode')=='online' or
                  (self.info.get('mode')=='offline' and self.info.get('guard') is False)))
 

@@ -594,10 +594,11 @@ def reconnect_edit(request, apply, recover):
 
 def quantum_setting():
     raw = ANSI.sub('', profile_cli('config', 'show'))
-    values = re.findall(r'(?im)^[ \t]*post[- ]quantum[^:\n]*:[ \t]*(on|off|enabled|disabled|not set)[ \t]*$', raw)
+    values = re.findall(r'(?im)^[ \t]*post[- ]quantum(?: cryptography| encryption)?:[ \t]*(on|off|enabled|disabled|default \((?:on|off)\))[ \t]*$', raw)
     if len(values) != 1:
         raise RuntimeError('Cannot verify post-quantum encryption with this CLI.')
-    return {'enabled':'on', 'disabled':'off'}.get(values[0].lower(), values[0].lower())
+    value = values[0].lower()
+    return {'enabled':'on', 'disabled':'off', 'default (on)':'on', 'default (off)':'off'}.get(value, value)
 
 
 def set_quantum(value):
@@ -610,7 +611,7 @@ def set_quantum(value):
 
 def change_quantum(request):
     old, new = request['before'], request['after']
-    if (old not in ('on','off','not set') or new not in ('on','off') or old == new
+    if (old not in ('on','off') or new not in ('on','off') or old == new
             or request['lan'] not in ('off','on') or request['tailscale'] not in ('off','auto')
             or type(request['guard']) is not bool):
         raise ValueError('Invalid encryption request.')
@@ -620,7 +621,7 @@ def change_quantum(request):
     def recover(committed):
         # The CLI can fail after writing the preference.
         if quantum_setting() != old:
-            set_quantum('off' if old == 'not set' else old)
+            set_quantum(old)
 
     if request['mode'] == 'online':
         verify_profile()
