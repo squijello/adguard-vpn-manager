@@ -38,6 +38,13 @@ class FirstRun(unittest.TestCase):
             self.assertEqual(setup.preferences(self.prefs,self.auto),{})
             self.assertEqual(self.prefs.read_text(),text)
 
+    def test_unreadable_or_deep_preferences(self):
+        self.prefs.mkdir()
+        self.assertEqual(setup.preferences(self.prefs,self.auto),{})
+        self.prefs.rmdir()
+        self.prefs.write_text('['*2000+']'*2000)
+        self.assertEqual(setup.preferences(self.prefs,self.auto),{})
+
     def test_script_is_data_only(self):
         script=self.base/'vpn-on'
         for arg,expected in [('Toronto','Toronto'),('New York','New York'),('$HOME',''),('-f',''),('$(id)','')]:

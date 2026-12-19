@@ -18,7 +18,7 @@ def preferences(path, auto):
         return {'city':'Toronto','guard':True} if auto.exists() else {}
     try:
         prefs=json.loads(path.read_text())
-    except (UnicodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(prefs,dict) or type(prefs.get('guard')) is not bool:
         return {}
@@ -28,9 +28,9 @@ def preferences(path, auto):
 
 
 def legacy_city(script):
-    if not script.is_file() or script.stat().st_size>65536:
-        return ''
     try:
+        if not script.is_file() or script.stat().st_size>65536:
+            return ''
         text=script.read_text()
     except (OSError,UnicodeError):
         return ''

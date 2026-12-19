@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import lru_cache
-from datetime import date
 import hashlib
 import select
 import stat
@@ -24,6 +23,7 @@ if __name__ == '__main__':
     sys.path.insert(0, '/usr/lib/avm')
 import locations
 import vpn_profile
+import cli_settings
 from cli_trust import CLI, trusted_path, check_cli, secure_cli
 TABLE = 'inet avm_guard'
 UNIT = 'avm-tunnel.service'
@@ -77,43 +77,9 @@ def install_cli():
     check_cli()
 
 
-def settings_read(command, timeout):
-    """Serialize identical CLI reads across helpers without taking the VPN lock."""
-    step = vpn_profile.READ_STEPS[command]
-    deadline = time.monotonic() + timeout
-    # Names come only from the fixed read allowlist. No settings data is stored.
-    name = 'read-' + '-'.join(command) + '.lock'
-    with (ROOT / name).open('a') as lock:
-        while not try_lock(lock):
-            if time.monotonic() >= deadline:
-                raise sp.TimeoutExpired(command, timeout)
-            time.sleep(0.05)
-        for attempt in range(2):
-            check_cli()
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise sp.TimeoutExpired(command, timeout)
-            # A connected CLI can take over 25 seconds. Reserve at most ten
-            # seconds for recovery instead of halving the usual 45-second limit.
-            budget = remaining if attempt else remaining - min(10, remaining / 2)
-            try:
-                reply = sp.run([CLI, *command], input='', capture_output=True,
-                               text=True, env=ENV, timeout=budget)
-            except sp.TimeoutExpired:
-                if attempt:
-                    raise
-            else:
-                if reply.returncode == 0 and reply.stdout.strip():
-                    return reply.stdout.strip()
-                if attempt:
-                    raise RuntimeError(f'AdGuard could not read {step}.')
-            # Only repeat a failed read. Discard partial output from either stream.
-            time.sleep(min(0.5, max(0, deadline - time.monotonic())))
-
-
 def run(*args, check=True, data=None, timeout=25, merge=False, umask=-1):
     if args[0] == CLI and args[1:] in vpn_profile.READ_STEPS:
-        return settings_read(args[1:], timeout)
+        return cli_settings.read(args[1:], timeout, ROOT, ENV, check_cli, try_lock)
     if args[0] == CLI:
         check_cli()
     p = sp.run(args, input=data, stdout=sp.PIPE, stderr=sp.STDOUT if merge else sp.PIPE, text=True, env=ENV, timeout=timeout, umask=umask)
@@ -468,10 +434,6 @@ def inspect(cache=None):
     return info
 
 
-ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
-CONNECTED = re.compile(r'(?im)^[ \t]*Connected to (.+?) in TUN mode, running on tun0[ \t]*$')
-
-
 def cli_status(timeout=25):
     if not Path(CLI).is_file():
         return {'mode':'install'}
@@ -479,24 +441,15 @@ def cli_status(timeout=25):
         status = run(CLI, 'status', check=False, data='', merge=True, timeout=timeout)
     except sp.TimeoutExpired:
         raise StatusTimeout(f'AdGuard did not answer the status check within {timeout} seconds.') from None
-    status = ANSI.sub('', status)
-    match = CONNECTED.search(status)
-    update = re.search(r'AdGuard VPN v([\d.]+) is now available', status)
-    if match:
+    info = cli_settings.status_fields(status)
+    if info['mode'] == 'checking':
+        raise TunnelPending('AdGuard has not returned a final connection state.')
+    if info['mode'] == 'online':
         if not routed():
             raise TunnelPending('AdGuard reports a connection, but the manager IPv4 route is not on tun0.')
         if run('systemctl','is-active',UNIT,check=False)!='active':
             raise TunnelPending('The manager tunnel service is not active yet.')
-        mode = 'online'
-    elif 'not logged in' in status.lower() or 'please log in' in status.lower():
-        mode = 'login'
-    elif 'disconnected' in status.lower() or 'not connected' in status.lower():
-        mode = 'offline'
-    elif not status.strip() or 'connecting' in status.lower():
-        raise TunnelPending('AdGuard has not returned a final connection state.')
-    else:
-        raise RuntimeError('Unrecognized AdGuard status. Check the manager profile in Terminal.')
-    return dict(mode=mode, city=match[1] if match else '', update=update[1] if update else '')
+    return info
 
 
 def snapshot(cache=None):
@@ -519,10 +472,11 @@ def public_ip():
     return str(ipaddress.IPv4Address(result))
 
 
-def profile_cli(*args):
+def profile_cli(*args, viewer=False):
     try:
-        timeout = 45
-        return run(CLI, *args, data='', timeout=timeout)
+        if viewer:
+            return cli_settings.read(args, 45, ROOT, ENV, check_cli, try_lock, viewer=True)
+        return run(CLI, *args, data='', timeout=45)
     except sp.TimeoutExpired:
         step = vpn_profile.READ_STEPS.get(args)
         message = f'AdGuard timed out reading {step}.' if step else 'AdGuard profile update timed out.'
@@ -533,13 +487,13 @@ def profile_cli(*args):
         raise RuntimeError(message) from None
 
 
-def read_profile(config=None):
+def read_profile(config=None, *, viewer=False):
     """Run only the four fixed read commands together. Never parallelize writes."""
     with ThreadPoolExecutor(max_workers=4) as pool:
         pending = {}
         def collect(*args):
             if not pending:
-                pending.update({cmd: pool.submit(profile_cli, *cmd) for cmd in vpn_profile.READ_STEPS})
+                pending.update({cmd: pool.submit(profile_cli, *cmd, viewer=viewer) for cmd in vpn_profile.READ_STEPS})
             reply = pending[args].result()
             if config is not None and args == ('config', 'show'):
                 config.append(reply)
@@ -630,12 +584,7 @@ def reconnect_edit(request, apply, recover):
 
 
 def quantum_setting():
-    raw = ANSI.sub('', profile_cli('config', 'show'))
-    values = re.findall(r'(?im)^[ \t]*post[- ]quantum(?: cryptography| encryption)?:[ \t]*(on|off|enabled|disabled|default \((?:on|off)\))[ \t]*$', raw)
-    if len(values) != 1:
-        raise RuntimeError('Cannot verify post-quantum encryption with this CLI.')
-    value = values[0].lower()
-    return {'enabled':'on', 'disabled':'off', 'default (on)':'on', 'default (off)':'off'}.get(value, value)
+    return cli_settings.quantum(profile_cli('config', 'show'))
 
 
 def set_quantum(value):
@@ -691,54 +640,25 @@ def read_license():
                        stdout=sp.PIPE, stderr=sp.STDOUT)
     except (OSError, ValueError, sp.SubprocessError):
         raise RuntimeError('Could not read account details.') from None
-    raw = ANSI.sub('', reply.stdout)
-    failed = reply.returncode != 0 or 'failed to get license information' in raw.lower()
-    result = {}
-    for line in raw.splitlines():
-        line = line.strip()
-        plan = re.fullmatch(r'You are using the (premium|free|unlimited|limited|trial|paid) version', line, re.I)
-        if plan:
-            result['subscription'] = plan[1].capitalize()
-            continue
-        devices = re.fullmatch(r'Up to ([1-9][0-9]{0,3}) devices? simultaneously', line, re.I)
-        if devices:
-            result['devices'] = devices[1]
-            continue
-        expiry = re.fullmatch(r'Your subscription is valid until ([0-9]{4}-[0-9]{2}-[0-9]{2})', line, re.I)
-        if expiry:
-            try:
-                result['expires'] = date.fromisoformat(expiry[1]).isoformat()
-            except ValueError:
-                pass
-            continue
-        login = re.fullmatch(r'Logged in as\s+([^\s]+)', line, re.I)
-        if login:
-            line = 'Email: ' + login[1]
-        name, _, value = line.partition(':')
-        name, value = name.strip().lower(), value.strip()
-        name = name.removeprefix('your ').removeprefix('adguard vpn ')
-        if not value or not value.isprintable():
-            continue
-        if name in ('email','e-mail','account','account email','user email','user','logged in as','login','email address'):
-            if len(value) <= 254 and re.fullmatch(r'[^\s@]+@[^\s@]+', value):
-                result['email'] = value
-        elif name in ('type','license type','subscription type','subscription','license','plan'):
-            if value.lower() in ('free','limited','unlimited','premium','paid','trial','adguard vpn unlimited','adguard vpn free'):
-                result['subscription'] = value
-        elif name in ('status','license status','subscription status'):
-            if value.lower() in ('active','valid','expired','inactive','cancelled','canceled','suspended'):
-                result['status'] = value
-        elif name in ('expires','expiration date','expires on','valid until','expiry date','license expires','subscription expires','expiration','subscription expiration date','license expiration date','expires at'):
-            if len(value)<=48 and re.fullmatch(r'[A-Za-z0-9 ,.:/+\-]+',value):
-                result['expires'] = value
-    if failed:
-        return {'email': result['email']} if 'email' in result else {}
-    return result
+    return cli_settings.license_fields(reply.stdout, reply.returncode)
+
+
+def view_profile():
+    """Authorized display path only. Never use this for verification or mutation."""
+    key = tunnel_key()
+    identity = session(key) if key else None
+    saved = vpn_profile.expected(ROOT) if key else None
+    response = {'saved': saved} if saved is not None else read_profile(viewer=True)
+    if tunnel_key() != key or (key and session(key) != identity):
+        raise RuntimeError('Connection changed. Reopen settings.')
+    return response
 
 
 def edit_profile(action, request):
     # Only the administrator save path may change the machine-wide indicator.
-    if action == 'profile-read' or 'acknowledge' not in request:
+    if action == 'profile-read':
+        return view_profile()
+    if 'acknowledge' not in request:
         return change_profile(action, request)
     enabled = request['acknowledge']
     before = vpn_profile.validate(request['before'])
@@ -761,8 +681,6 @@ def edit_profile(action, request):
 def change_profile(action, request):
     if action == 'profile-apply':
         return apply_connected(request)
-    if action == 'profile-read':
-        return read_profile()
     require_disconnected()
     return vpn_profile.save(ROOT, profile_cli, request['before'], request['after'], read_profile)
 
@@ -814,8 +732,7 @@ def configure_profile():
 
     def read_config():
         raw = initial.pop() if initial else run(CLI, 'config', 'show')
-        return {k.strip(): v.strip().lower() for line in raw.splitlines()
-                if ':' in line for k, v in [line.split(':', 1)]}
+        return cli_settings.options(raw, {key for key, *_ in settings})
 
     current = read_config()
     missing = [key for key, *_ in settings if key not in current]
@@ -1137,8 +1054,6 @@ def perform(action, city, switch, lan='on', ts='auto'):
     if action=='status':
         print(json.dumps(snapshot()),flush=True)
         return
-    if action=='launch':
-        raise ValueError('Use the tunnel service')
     info=None
     if action=='off':
         run('systemctl','stop',UNIT,timeout=70)

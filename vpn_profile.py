@@ -76,6 +76,13 @@ READ_STEPS = {
 }
 
 
+def decode_view(reply):
+    """Only a viewer can return a saved baseline. Save responses stay strict."""
+    if isinstance(reply, dict) and set(reply) == {'saved'}:
+        return validate(reply['saved']), True
+    return validate(reply), False
+
+
 def failure(code, stderr):
     if code == 126:
         return 'Authorization cancelled.'

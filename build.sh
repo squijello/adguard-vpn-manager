@@ -22,7 +22,7 @@ install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/
 install -Dm644 onboarding.py "$root/usr/lib/avm/onboarding.py"
 install -Dm644 cli_trust.py "$root/usr/lib/avm/cli_trust.py"
 install -Dm644 locations.py "$root/usr/lib/avm/locations.py"
-install -Dm644 dialogs.py vpn_profile.py profile_ui.py updates.py VERSION -t "$root/usr/lib/avm"
+install -Dm644 dialogs.py gtk_smoke.py cli_settings.py vpn_profile.py profile_ui.py updates.py VERSION -t "$root/usr/lib/avm"
 install -Dm755 manager.py "$root/usr/bin/avm"
 app_id=io.github.squijello.VpnManager
 for icon in icons/avm*.svg; do

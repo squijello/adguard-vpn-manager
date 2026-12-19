@@ -1,7 +1,5 @@
 """Desktop editor. Only explicit Save sends a mutation to the backend."""
 import json
-import os
-from pathlib import Path
 import time
 import subprocess as sp
 
@@ -267,15 +265,6 @@ class Editor(Gtk.Dialog):
         return data
 
 
-def enrolled():
-    """Preflight without prompting. pkexec independently checks the actual viewer."""
-    start = Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]
-    subject = f'{os.getpid()},{start},{os.getuid()}'
-    return sp.run(['/usr/bin/pkcheck', '--action-id', 'io.github.squijello.avm.view',
-                   '--process', subject, '--detail', 'program', '/usr/lib/avm/profile-view'],
-                  capture_output=True, timeout=5).returncode == 0
-
-
 class Controller:
     def __init__(self, parent, helper, worker):
         self.parent, self.helper, self.worker = parent, helper, worker
@@ -287,10 +276,11 @@ class Controller:
     def reset(self):
         self.generation += 1
         self.stop_read_feedback()
-        self.cache = None
-        self.authorized = False
-        self.loading = self.waiting = False
-        self.stamp = 0
+        self.waiting = False
+
+    def cancel_view(self, *_):
+        if self.waiting:
+            self.reset()
 
     def show_read_feedback(self):
         self.read_timer = None
@@ -307,64 +297,42 @@ class Controller:
             button.set_label(self.default_label)
         button.set_sensitive(True)
 
-    def preload(self):
-        if not self.loading:
-            self.loading = True
-            self.worker(self.request, self.generation, 'preload')
-
     def open(self, *_):
         if self.parent.busy or self.waiting:
             return
-        if self.cache is not None and time.monotonic() - self.stamp < 300:
-            self.edit(self.cache)
-            return
         self.waiting = True
-        # Ignore duplicate clicks immediately, without repainting for fast reads.
         self.read_timer = GLib.timeout_add(400, self.show_read_feedback)
-        if not self.loading:
-            self.read_profile()
-
-    def read_profile(self):
-        self.loading = True
         self.worker(self.request, self.generation, 'profile-read')
 
     def request(self, generation, action, payload=None):
         error = data = None
+        saved = False
         try:
-            if action == 'preload' and not enrolled():
-                GLib.idle_add(self.finish, generation, action, None, None)
-                return
-            command = self.helper('profile-read' if action == 'preload' else action)
+            command = self.helper(action)
             proc = sp.run(command, input=json.dumps(payload) if payload else '',
                           text=True, capture_output=True, timeout=1200 if payload else 150)
             if proc.returncode:
                 error = profile.failure(proc.returncode, proc.stderr)
                 raise RuntimeError()
-            data = profile.validate(json.loads(proc.stdout))
-            if payload and data != payload['after']:
-                data = None
+            reply = json.loads(proc.stdout)
+            if action == 'profile-read':
+                data, saved = profile.decode_view(reply)
+            elif profile.validate(reply) == payload['after']:
+                data = payload['after']
+            else:
                 raise RuntimeError()
         except sp.TimeoutExpired:
             error = 'The settings helper timed out. Check status before retrying.'
-        except (OSError, ValueError, RuntimeError, IndexError):
+        except (OSError, ValueError, RuntimeError, RecursionError):
             error = error or 'Invalid response from the settings helper.'
         only_ack = bool(payload and 'acknowledge' in payload and payload['before'] == payload['after'])
-        GLib.idle_add(self.finish, generation, action, data, error, only_ack)
+        GLib.idle_add(self.finish, generation, action, data, error, only_ack, saved)
 
-    def finish(self, generation, action, data, error, only_ack=False):
+    def finish(self, generation, action, data, error, only_ack=False, saved=False):
         if generation != self.generation:
             return
         parent = self.parent
-        self.loading = False
         saving = action in ('profile-save', 'profile-apply')
-        # An unenrolled preload skipped the helper. A failed real read has
-        # already used its retry budget, so do not start another batch.
-        if action == 'preload' and data is None and error is None and self.waiting:
-            if parent.busy:
-                self.waiting = False
-            else:
-                self.read_profile()
-                return
         self.stop_read_feedback()
         if saving:
             parent.busy = False
@@ -372,19 +340,16 @@ class Controller:
             parent.quit_item.set_sensitive(True)
             parent.last_command = time.monotonic_ns()
             parent.detail.set_text('Refreshing VPN status…')
-        if action == 'preload' and data is not None:
-            self.authorized = True
-        if data is not None and self.authorized:
-            self.cache = data
-            self.stamp = time.monotonic()
-        if not saving and not self.waiting:
-            return
         self.waiting = False
-        if data is not None and not saving:
-            self.edit(data)
-            return
-        if data is None:
-            self.reset()
+        if not saving:
+            if parent.busy:
+                return
+            if data is not None:
+                self.edit(data, saved)
+                return
+        if error and parent.info.get('mode') == 'online':
+            if 'timed out reading' in error or error == 'Profile changed. Reopen settings.':
+                error += ' To read live settings, disconnect when you are ready to allow direct internet access.'
         text = error or ('VPN reconnected. Settings and tunnel verified.' if action == 'profile-apply'
                          else 'Settings saved and verified. Connect to test them.')
         if only_ack and not error:
@@ -396,11 +361,14 @@ class Controller:
             return
         dialogs.run(dialogs.message(parent, title, text, error=bool(error)))
 
-    def edit(self, data):
+    def edit(self, data, saved=False):
         parent = self.parent
         dialog = Editor(parent, data)
-        if data is self.cache:
-            dialog.message.set_text('Last verified settings. ' + dialog.message.get_text())
+        if saved:
+            # Separate label so editing and validation cannot overwrite the notice.
+            notice = dialogs.label('Saved settings. The app will check live settings before applying changes.')
+            dialog.get_content_area().pack_start(notice, False, False, 0)
+            dialog.get_content_area().reorder_child(notice, 0)
         dialog.show_all()
         while dialog.run() == Gtk.ResponseType.OK:
             try:
