@@ -35,7 +35,10 @@ def smoke(w,app):
     try:
         with patch.dict(g,worker=lambda *a:None):
             offline=dict(mode='offline',guard=False)
-            online=dict(mode='online',guard=True,city='TORONTO',ip='192.0.2.42')
+            online=dict(mode='online',guard=True,city='AMSTERDAM',ip='192.0.2.42')
+            with w.city.handler_block(w.city_signal):
+                w.city.set_text('Amsterdam')
+            w.saved_city='Amsterdam'
             w.show_state(online)
             w.show_quantum('on')
             w.present()
@@ -45,7 +48,7 @@ def smoke(w,app):
             w.show_page(True)
             w.show_quantum('on')
             capture(w,'settings')
-            w.catalog=[['Toronto','Canada','CA','12 ms'],['Montreal','Canada','CA','19 ms'],['New York','United States','US','26 ms'],['Vancouver','Canada','CA','62 ms']]
+            w.catalog=[['Amsterdam','Netherlands','NL','12 ms'],['Brussels','Belgium','BE','19 ms'],['London','United Kingdom','GB','26 ms'],['Paris','France','FR','32 ms']]
             btn=w.city.get_parent().get_children()[1]
             btn.set_active(True)
             wait()
