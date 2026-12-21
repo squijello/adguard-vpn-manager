@@ -216,7 +216,9 @@ Access persists across upgrades. If you enabled it before 1.4.2, choose **Allow*
 
 ## Desktop indicators
 
-Closing the window keeps the monitor running. **Quit Interface** stops the monitor and leaves the VPN alone. **Disconnect** ends the VPN connection and allows direct internet access.
+Close the window to keep the manager running in the tray. When you reopen it, you’ll see the connection screen. Minimize the window if you want to come back to the page you’re on.
+
+**Quit Interface** stops the monitor and leaves the VPN alone. **Disconnect** ends the VPN connection and allows direct internet access.
 
 | Shield | What it means |
 | --- | --- |

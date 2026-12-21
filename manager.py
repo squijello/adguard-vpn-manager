@@ -252,8 +252,9 @@ class Window(Gtk.ApplicationWindow):
         self.account_row.add(self.account_button)
         box.add(self.account_row)
         self.build_account()
-        self.connect('hide',self.hide_account)
-        self.connect('hide',self.profiles.cancel_view)
+        # Closing hides the window. Minimizing leaves it visible to GTK.
+        # The normal page change clears account data and cancels pending views.
+        self.connect('hide', lambda window: window.show_page(False))
         self.show_page(False)
         box.add(Gtk.Separator(margin_top=6,margin_bottom=13))
         footer=Gtk.Box(spacing=8)

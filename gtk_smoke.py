@@ -502,11 +502,21 @@ def check_layout(self,app,step):
             assert self.pages.get_visible_child()==self.settings and not self.email
             print('Account navigation, privacy, sign-out and reconnect cancellation verified')
             self.navigation.clicked()
-        else:
+        elif step==12:
             assert self.summary.get_mapped() and self.get_title()=='AdGuard VPN Manager'
             assert height==self.compact_height, (height,self.compact_height)
             assert not self.smoke_actions
             print('Stable width and compact height after Settings, background refresh and tray reopen',width,height)
+            self.navigation.clicked()
+        elif step==13:
+            assert self.settings.get_mapped()
+            self.iconify()
+        elif step==14:
+            self.deiconify()
+            self.present()
+        else:
+            assert self.pages.get_visible_child()==self.settings and self.get_title()=='Settings'
+            print('Minimize and restore preserved Settings')
             self.close()
             GLib.timeout_add(200,check_reopen,self,app,2)
             return False
@@ -523,14 +533,24 @@ def check_reopen(self,app,remaining):
         assert self.tray.get_status()==Tray.IndicatorStatus.ACTIVE
         app.activate()
         assert self.get_visible() and app.get_windows()==[self]
-        assert self.info['mode']=='online' and self.info['guard']
+        assert self.pages.get_visible_child()==self.summary
+        assert self.get_title()=='AdGuard VPN Manager'
+        assert self.navigation.get_accessible().get_name()=='Settings'
         assert not self.smoke_actions
-        assert '192.0.2.1' in self.detail.get_text()
         if remaining>1:
+            assert self.info['mode']=='online' and self.info['guard']
+            assert '192.0.2.1' in self.detail.get_text()
+            self.show_state(dict(mode='offline',guard=False))
+            self.navigation.clicked()
+            with patch('__main__.worker'):
+                self.account_button.clicked()
+            self.account_ready(self.account_generation,dict(email='name@example.org'))
+            assert self.pages.get_visible_child()==self.account and self.email
             self.close()
             GLib.timeout_add(200,check_reopen,self,app,remaining-1)
             return False
-        print('Two window close and reopen cycles preserved the tray and connection display')
+        assert not self.email and self.info['mode']=='offline'
+        print('Closing Settings and Account details reopened the connection page')
         app.smoke_ok=True
     except Exception:
         app.quit()
