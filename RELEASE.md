@@ -1,8 +1,6 @@
-While connected, DNS and website exclusions opens your saved profile when available, even after you restart the interface. A notice identifies saved settings. The manager checks live values before applying changes.
+Close the window from Settings or Account details and the next time you open AdGuard VPN Manager, you’ll see the main connection screen.
 
-The manager no longer loads your DNS profile at startup. If you have no saved profile or the VPN is disconnected, opening the editor still needs a live response from AdGuard. A slow encryption check now has a separate wait limit so it cannot use up the editor’s entire read timeout.
-
-This update also improves handling of delayed replies and separates CLI parsing from the VPN controls.
+If you’d like to return to the page you’re on, minimize the window instead. Neither action disconnects the VPN.
 
 ## Installation
 
@@ -11,7 +9,7 @@ Choose Settings → Check for updates in AdGuard VPN Manager and approve the ins
 For a manual upgrade, quit the interface from the tray first. Download the package and SHA256SUMS to the same directory and run
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.6_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.7_all.deb
 ```
 
-[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.6/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.6/SECURITY.md)
+[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.7/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.7/SECURITY.md)
