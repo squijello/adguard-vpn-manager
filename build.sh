@@ -22,7 +22,7 @@ install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/
 install -Dm644 onboarding.py "$root/usr/lib/avm/onboarding.py"
 install -Dm644 cli_trust.py "$root/usr/lib/avm/cli_trust.py"
 install -Dm644 locations.py "$root/usr/lib/avm/locations.py"
-install -Dm644 dialogs.py gtk_smoke.py cli_settings.py vpn_profile.py profile_ui.py updates.py VERSION -t "$root/usr/lib/avm"
+install -Dm644 guard_events.py route_guard.py dialogs.py gtk_smoke.py cli_settings.py vpn_profile.py profile_ui.py updates.py VERSION -t "$root/usr/lib/avm"
 install -Dm755 manager.py "$root/usr/bin/avm"
 app_id=io.github.squijello.VpnManager
 for icon in icons/avm*.svg; do
@@ -49,7 +49,7 @@ Architecture: all
 Section: net
 Priority: optional
 Maintainer: VPN Manager contributors <squijello@users.noreply.github.com>
-Depends: gpg, dirmngr, librsvg2-common, python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, polkitd, curl, ca-certificates, iproute2, nftables, systemd
+Depends: gpg, dirmngr, librsvg2-common, python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, pkexec, polkitd, curl, ca-certificates, iproute2, nftables, iptables, systemd
 Description: Unofficial GTK desktop manager for AdGuard VPN CLI
  Uses a dedicated systemd slice and optional nftables output filter.
 CONTROL
@@ -62,6 +62,7 @@ fi
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop avm-tunnel.service
     systemctl stop avm-guard.service
+    /usr/lib/avm/backend remove-secondary
     rm -f /run/avm/guard.armed
     tables=$(nft list tables)
     if echo "$tables" | grep -Fxq 'table inet avm_guard'; then

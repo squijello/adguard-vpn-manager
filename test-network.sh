@@ -84,9 +84,11 @@ nft('delete','table','inet','avm_test_counts')
 print('ROUTING',name,'global-v4-v6',public,'private-v4',local,'TCP+UDP 53+443')
 CLIENT
 }
+iptables-legacy -N AVM_TEST_FOREIGN
+ip6tables-legacy -N AVM_TEST_FOREIGN
 traffic baseline allow allow
 python3 -c "import backend as b; b.save_guard_options('on','auto'); print(b.rules(''))" | nft -f -
-python3 -c 'import backend; assert backend.guarded()'
+python3 -c 'import backend as b; assert b.guarded(); b.adopt_guard(); assert b.armed() and b.guarded()'
 nft add rule inet avm_guard output ip daddr 192.0.2.2 accept
 python3 -c 'import backend as b; assert not b.guarded(refresh=True)'
 python3 -c 'import backend as b; b.guard(True)'
@@ -101,7 +103,13 @@ systemctl daemon-reload
 systemctl start avm-guard.service
 watcher=$(systemctl show -p MainPID --value avm-guard.service)
 test "$(readlink /proc/$watcher/ns/net)" = "$(readlink /proc/self/ns/net)"
+# Prove enforcement with the primary deliberately absent and recovery paused.
+sleep 1
+kill -STOP "$watcher"
 nft delete table inet avm_guard
+traffic primary-absent deny allow
+if nft list table inet avm_guard >/dev/null 2>&1; then exit 1; fi
+kill -CONT "$watcher"
 for attempt in {1..50}; do
     nft list table inet avm_guard >/dev/null 2>&1 && break
     sleep .2
@@ -110,11 +118,17 @@ if ! python3 -c 'import backend as b; assert b.guarded()'; then
     journalctl -u avm-guard.service -n 25 --no-pager
     exit 1
 fi
+journalctl -u avm-guard.service --no-pager | grep -F 'Firewall table deletion notification received.'
 traffic restored-after-removal deny allow
 python3 -c 'import backend as b; b.guard(False)'
 sleep 2
 python3 -c 'import backend as b; assert not b.has_guard_table() and not b.armed()'
 traffic deliberate-disconnect allow allow
+for tool in iptables-legacy ip6tables-legacy; do
+    "$tool" -S | grep -Fx -- '-N AVM_TEST_FOREIGN'
+    "$tool" -X AVM_TEST_FOREIGN
+    if "$tool" -S | grep -F AVM_ROUTE_V1; then exit 1; fi
+done
 systemctl stop avm-guard.service
 rm /run/systemd/system/avm-guard.service.d/test.conf
 systemctl daemon-reload
@@ -126,6 +140,9 @@ ip link set wired name tun0
 ip link set tun0 up
 ip -6 addr replace 2001:db8::1/64 dev tun0 nodad
 traffic simulated-tunnel allow allow
+nft delete table inet avm_guard
+traffic secondary-tunnel allow allow
+python3 -c 'import backend as b; b.recover_guard(); assert b.guarded()'
 probe 192.0.2.2
 ip link set tun0 down
 ip link set tun0 name wired
@@ -201,7 +218,10 @@ echo 'Direct IPv4/IPv6 blocked after simulated tunnel loss, LAN reachable, recov
 blocked() { if probe "$1"; then echo "Unexpected access to $1"; exit 1; fi; }
 python3 -c 'import backend as b; b.guard(True,"off","off"); opts={}; assert b.guarded(network=opts); assert opts==dict(lan="off",tailscale="off"),opts'
 traffic lan-off deny deny
+nft delete table inet avm_guard
+traffic secondary-lan-off deny deny
 traffic service allow allow
+python3 -c 'import backend as b; b.recover_guard(); assert b.guarded()'
 blocked 192.168.50.2
 blocked 192.0.2.2
 # Force actual NS/NA exchange with LAN disabled. Echo remains blocked.

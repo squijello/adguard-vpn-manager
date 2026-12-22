@@ -1,15 +1,17 @@
-If the kill switch is active and its firewall table disappears, VPN Manager now tries to restore it with your existing exceptions, even if you’ve quit the interface. There can be a gap before recovery. An existing table that can’t be verified is left in place.
+The kill switch now checks outgoing traffic twice. If another program removes the manager’s nftables table, a separate IPv4 and IPv6 filter keeps blocking direct connections while the manager restores it.
 
-Connect at login won’t clear an existing firewall. The switch now reflects verified protection during connection checks, and `avm status` distinguishes an unverified firewall from one that’s off. Disconnecting or turning the kill switch off still allows direct internet access.
+The manager listens for firewall removal and still checks once a second in case it misses the event. Your LAN and Tailscale choices still apply. Disconnecting deliberately releases both filters.
+
+This requires legacy iptables kernel support. The app checks both filters before starting a protected connection. If verification fails, check the firewall before browsing. See the security notes below for exceptions and limitations.
 
 ## Installation
 
-Choose Settings → Check for updates in AdGuard VPN Manager and approve the installation. Only the interface restarts.
+Choose Settings → Check for updates in AdGuard VPN Manager and approve the installation. A running tunnel stays up while the interface and firewall monitor restart.
 
 For a manual upgrade, quit the interface from the tray first. Download the package and SHA256SUMS to the same directory and run
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.9_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.5.0_all.deb
 ```
 
-[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.9/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.4.9/SECURITY.md)
+[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.5.0/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.5.0/SECURITY.md)

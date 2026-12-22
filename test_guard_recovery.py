@@ -13,6 +13,8 @@ class GuardRecovery(unittest.TestCase):
         self.enterContext(patch.object(b,'runtime'))
         self.enterContext(patch.object(b,'host_network',return_value=True))
         self.run=self.enterContext(patch.object(b,'run',return_value=''))
+        self.secondary=self.enterContext(patch.object(b,'apply_secondary'))
+        self.remove=self.enterContext(patch.object(b.route_guard,'remove'))
         self.verify=self.enterContext(patch.object(b,'guarded',return_value=True))
         b.save_guard_options('off','off')
 
@@ -25,7 +27,8 @@ class GuardRecovery(unittest.TestCase):
 
     def test_upgrade_and_restore(self):
         b.adopt_guard()
-        self.run.assert_called_once_with('systemctl','start',b.GUARD_SERVICE)
+        self.run.assert_called_once_with('systemctl','restart',b.GUARD_SERVICE)
+        self.secondary.assert_called_once_with(dict(lan='off',tailscale='off'))
         b.recover_guard()
         self.run.assert_called_with('nft','-f','-',data='create table inet avm_guard\n'+b.rules('','off','off'))
         self.assertEqual(self.verify.call_count,2)
@@ -44,6 +47,7 @@ class GuardRecovery(unittest.TestCase):
         b.guard(False)
         self.run.assert_called_with('systemctl','stop',b.GUARD_SERVICE)
         self.assertFalse(b.armed())
+        self.remove.assert_called_once_with(b.run,b.RUNTIME/'route.armed')
         self.run.reset_mock()
         b.recover_guard()
         self.run.assert_not_called()

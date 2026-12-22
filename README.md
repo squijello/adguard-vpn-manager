@@ -24,16 +24,16 @@ The manager is a GTK desktop app. AdGuard’s CLI still handles the VPN connecti
 
 <a name="installation"></a>
 
-## Install 1.4.9
+## Install 1.5.0
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. Tailscale and local network access are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.9/adguard-vpn-manager_1.4.9_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.9/SHA256SUMS) to the same directory. For upgrades, choose **Quit Interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.5.0/adguard-vpn-manager_1.5.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.5.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit Interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.9_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.5.0_all.deb
 ```
 
 The checksum lets you verify the downloaded package. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -59,7 +59,7 @@ If you’d prefer to let AdGuard choose each time you connect, leave **Fastest a
 3. Select **Sign in** and complete the process in your browser. The manager uses a separate, machine-wide profile. It won’t copy the credentials from your personal CLI profile.
 4. Select **Connect** and check the city and kill switch status. **Connect at login** is optional. You may be prompted for authorization at login unless you enable [passwordless controls](#optional-passwordless-controls).
 
-While the kill switch is active, a background service checks once a second for a missing firewall table. If it disappears, the service tries to restore it with the same LAN and Tailscale settings. This works even after you quit the interface. Traffic may pass before recovery. If the table exists but the rules can’t be verified, the app warns you and leaves the table in place. Connect at login won’t remove it.
+If another program removes the manager’s nftables table, a separate filter still checks which interface and service each outgoing connection uses. The manager listens for firewall changes and checks every second as a fallback. Recovery works even after you quit the interface. An existing table with unexpected rules is left in place for review. Connect at login won’t remove it.
 
 One distinction worth making here is that the kill switch can be toggled on while you’re disconnected. That’s your preference for the **next** connection. You still have direct internet access during setup and after deliberately disconnecting.
 
@@ -270,7 +270,7 @@ Starting with 1.0.6, open **Settings → Check for updates** to query GitHub imm
 
 When upgrading from 1.0.5 or earlier with the VPN connected, the old firewall remains in place. AVM reports its kill switch as off until the new rules can be verified. With the tunnel online, turn the kill switch on in AVM to apply and verify the new policy. Check `avm status` before relying on it.
 
-At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.4.9. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
+At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.5.0. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 
@@ -280,7 +280,7 @@ CLI update offers come from disconnected CLI status and are shown only while dis
 
 You shouldn’t have to disconnect the VPN just to print a document. **Allow local network** and **Tailscale** are separate settings, so you can leave one enabled and turn the other off.
 
-The kill switch is on by default for new installations. Once installed, the firewall’s output drop policy stays in place if the connection attempt fails. If the policy itself fails to install, it can’t protect you. It doesn’t cover boot, initial authentication, installation or an intentional disconnect. The policy check can’t detect every possible extra accept rule.
+The kill switch is on by default for new installations. It requires both nftables and the legacy IPv4 and IPv6 iptables kernel interfaces, including cgroup matching. The package installs the tools without changing the default firewall backend or replacing any routes. The second filter uses its own AVM_ROUTE_V1 chain. A protected connection will not start unless both filters verify. Once installed, the firewall’s output drop policy stays in place if the connection attempt fails. If the policy itself fails to install, it can’t protect you. It doesn’t cover boot, initial authentication, installation or an intentional disconnect. The policy check can’t detect every possible extra accept rule.
 
 Login startup is optional. The app opens in the tray unless setup, sign-in or recovery needs attention. To reopen the window, launch the app again or choose **Open AdGuard VPN Manager** from the tray. Monitoring and connection requests can each prompt for authorization. Existing passwordless rules for `vpn-on` don’t authorize the manager. Never grant blanket passwordless access to the helper or `pkexec`.
 
@@ -300,7 +300,7 @@ If connection fails, wait for status to refresh. Disconnect explicitly to restor
 
     sudo /usr/lib/avm/backend off
 
-The helper also accepts `status` and, for example, `on Toronto on`. If the service cannot stop cleanly, inspect systemctl status avm-tunnel.service and sudo nft list table inet avm_guard. Removing the guard permits direct Internet access.
+The helper also accepts `status` and, for example, `on Toronto on`. If the service cannot stop cleanly, inspect systemctl status avm-tunnel.service and sudo nft list table inet avm_guard. Use the manager’s disconnect command to release both filters.
 
 Turn off Connect at login, disconnect, sign out and quit the tray application before removal.
 

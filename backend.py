@@ -22,6 +22,8 @@ ROOT = Path('/var/lib/avm')
 if __name__ == '__main__':
     sys.path.insert(0, '/usr/lib/avm')
 import locations
+import guard_events
+import route_guard
 import vpn_profile
 import cli_settings
 from cli_trust import CLI, trusted_path, check_cli, secure_cli
@@ -174,6 +176,8 @@ def network_state(data,refresh=False):
     if refresh and marker:
         group,inode=tailscale_service()
         if marker!=f'avm-ts-{inode}':
+            if armed():
+                secondary(lan,group,inode,apply=True)
             chain=f'{TABLE} ts_auto'
             batch=[f'flush chain {chain}']
             batch.extend(f'add rule {chain} {line}' for line in tail_rules(group,inode))
@@ -220,7 +224,17 @@ def canonical_table(text):
     return text.replace('oifname { "tun0", "lo" }','oifname { "lo", "tun0" }')
 
 
-def guarded(tables=None,network=None,refresh=False):
+def secondary(lan,group,inode,apply=False):
+    clients=tuple(int(uid) for uid in re.findall(r'\d+',dhcp_clients()))
+    return route_guard.check(run,lan,group,inode,clients,RUNTIME/'route.armed',apply=apply)
+
+
+def apply_secondary(options):
+    group,inode=tailscale_service() if options['tailscale']=='auto' else ('',0)
+    secondary(options['lan'],group,inode,apply=True)
+
+
+def guarded(tables=None,network=None,refresh=False,primary_only=False):
     if not has_guard_table(tables):
         return False
     try:
@@ -238,6 +252,8 @@ def guarded(tables=None,network=None,refresh=False):
         expected=reference_table(rules(group,options['lan'],ts,inode))
         live=run('nft','-nn','list','table','inet','avm_guard')
         if not expected or canonical_table(live)!=canonical_table(expected):
+            return False
+        if not primary_only and armed() and not secondary(options['lan'],group,inode):
             return False
     except (OSError,RuntimeError,ValueError,KeyError,TypeError,AttributeError,sp.SubprocessError):
         return False
@@ -268,17 +284,22 @@ def host_network():
     return os.path.samefile('/proc/self/ns/net','/proc/1/ns/net')
 
 
-def arm():
+def arm(restart=False):
     (RUNTIME/'guard.armed').touch(mode=0o600)
     if host_network():
-        run('systemctl','start',GUARD_SERVICE)
+        run('systemctl','restart' if restart else 'start',GUARD_SERVICE)
 
 
 def adopt_guard():
     # Upgrades may find a live pre-1.4.9 session or stale options after disconnect.
     with guard_lock():
-        if armed() or guarded():
-            arm()
+        if armed() or guarded(primary_only=True):
+            arm(restart=True)
+            try:
+                apply_secondary(guard_options())
+            except (OSError,RuntimeError,ValueError,sp.SubprocessError):
+                # Do not break dpkg or remove the running primary on unsupported kernels.
+                print('Secondary guard unavailable. Check VPN Manager before browsing.',file=sys.stderr)
 
 
 def install_guard(lan,ts,prefix):
@@ -293,10 +314,15 @@ def guard(enable,lan='on',ts='auto'):
         if enable:
             install_guard(lan,ts,old)
             save_guard_options(lan,ts)
-            if not guarded():
+            if not guarded(primary_only=True):
                 raise RuntimeError('Kill switch verification failed. Check firewall settings.')
             arm()
+            apply_secondary(guard_options())
+            if not guarded():
+                raise RuntimeError('Route protection unverified. Connection cancelled.')
         else:
+            if armed():
+                route_guard.remove(run,RUNTIME/'route.armed')
             if old:
                 run('nft','-f','-',data=old)
             (RUNTIME/'guard.armed').unlink(missing_ok=True)
@@ -311,18 +337,20 @@ def recover_guard():
         opts=guard_options()
         # Exclusive creation in the same transaction protects a concurrent writer.
         install_guard(opts['lan'],opts['tailscale'],f'create table {TABLE}\n')
-        if not guarded():
+        if not guarded(primary_only=True):
             raise RuntimeError('Restored firewall could not be verified.')
 
 
 def guard_watch():
+    events=guard_events.Events()
     while True:
         try:
             recover_guard()
         except (OSError,ValueError,RuntimeError,TypeError,sp.SubprocessError):
             print('Firewall recovery failed. Check VPN Manager status.',file=sys.stderr,flush=True)
             time.sleep(4)
-        time.sleep(1)
+        if events.wait():
+            print('Firewall table deletion notification received.',file=sys.stderr,flush=True)
 
 
 def routed():
@@ -1191,6 +1219,11 @@ def perform(action, city, switch, lan='on', ts='auto'):
 
 if __name__=='__main__':
     try:
+        if sys.argv[1:]==['remove-secondary']:
+            with guard_lock():
+                if armed():
+                    route_guard.remove(run,RUNTIME/'route.armed')
+            sys.exit(0)
         if sys.argv[1:]==['guard-watch']:
             guard_watch()
             sys.exit(0)
