@@ -313,9 +313,13 @@ def smoke(self,app):
             self.show_state(dict(mode='checking',**state))
             assert self.detail.get_text()=='Verifying VPN internet access…\nKill switch '+expected
             assert self.action=='off' and not self.kill.get_sensitive()
+            assert self.kill.get_active()==(expected=='active')
         assert self.tray.get_icon()==APP_ID+'-alert'
         self.show_state(dict(mode='online',guard=False,guard_unverified=True,city='Toronto'))
         assert self.detail.get_text()=='Toronto · Kill switch unverified'
+        assert not self.kill.get_active()
+        self.show_state(dict(mode='error',guard=False,guard_unverified=True))
+        assert self.action=='off' and not self.kill.get_active() and not self.kill.get_sensitive()
         for mode in ('online','offline','login','install','error','external'):
             self.show_state(dict(mode=mode,guard=False,city='Toronto'))
             assert ('Toronto' in self.detail.get_text()) == (mode=='online')

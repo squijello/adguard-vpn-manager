@@ -64,7 +64,10 @@ class TestManager(unittest.TestCase):
 
     @patch.object(b,'run',return_value='table inet avm_guard')
     def test_single_transaction(self,run):
-        b.guard(False)
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory, patch.object(b,'RUNTIME',b.Path(directory)), \
+                patch.object(b,'runtime'), patch.object(b,'host_network',return_value=False):
+            b.guard(False)
         run.assert_called_with('nft','-f','-',data='delete table inet avm_guard\n')
 
     @patch.object(b,'run')

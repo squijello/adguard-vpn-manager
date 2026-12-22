@@ -35,7 +35,8 @@ def terminal_status(args):
             print('Observed IPv4:' if info.get('site_mode') else 'Tunnel IPv4:',info['ip'])
         if info.get('error'):
             print(info['error'])
-        print('Kill switch:',{True:'on',False:'off'}.get(info.get('guard'),'unknown'))
+        print('Kill switch:', 'unverified' if info.get('guard_unverified') else
+              {True:'on',False:'off'}.get(info.get('guard'),'unknown'))
     return int(mode=='error')
 
 
@@ -169,7 +170,7 @@ class Window(Gtk.ApplicationWindow):
         for widget in [self.indicator,self.title_label,self.detail,self.primary,Gtk.Separator()]:
             self.summary.pack_start(widget,False,False,0)
         self.prefer_guard=prefs.get('guard',True)
-        self.kill=Gtk.Switch(active=self.prefer_guard)
+        self.kill=Gtk.Switch(active=False,sensitive=False)
         self.start=Gtk.Switch(active=AUTO.exists())
         dialogs.hint(self.kill, 'Block direct internet traffic if the VPN drops. Review exceptions in Settings.',
                      'Wait for a stable connection or disconnect to change the kill switch.')
@@ -1091,6 +1092,9 @@ class Window(Gtk.ApplicationWindow):
             detail=' · '.join(filter(None,(city,protection)))
             if info.get('ip'):
                 detail+='\n'+info['ip']
+        elif info.get('guard_unverified') and mode!='external':
+            title,action,label='Kill switch unverified','off','Disconnect and allow internet'
+            detail='Check the firewall before browsing.'
         elif guard and mode!='external':
             title,action,label='Firewall active','off','Disconnect and allow internet'
         elif mode=='offline':
@@ -1098,7 +1102,8 @@ class Window(Gtk.ApplicationWindow):
         self.primary.set_sensitive(mode!='external')
         self.kill.set_sensitive(mode in ('online','offline','install','login') and (online or not guard))
         with self.kill.handler_block(self.guard_signal):
-            self.kill.set_active(bool(guard) if online or guard else self.prefer_guard)
+            use_preference=mode in ('offline','login','install') and guard is False and not info.get('guard_unverified')
+            self.kill.set_active(self.prefer_guard if use_preference else guard is True)
         for widget in (self.lan,self.tail):
             widget.set_sensitive(mode in ('online','offline','login','install'))
         self.display_network((info['lan'],info['tailscale']) if online and guard and 'lan' in info else self.network)
@@ -1119,7 +1124,7 @@ class Window(Gtk.ApplicationWindow):
             status_icon=APP_ID+('-acknowledged' if info.get('bypass_acknowledged') is True else '-bypass')
         elif online and guard and not info.get('site_mode'):
             status_icon=APP_ID
-        elif online or guard or mode in ('error','external'):
+        elif online or guard or info.get('guard_unverified') or mode in ('error','external'):
             status_icon=APP_ID+'-alert'
         else:
             status_icon=APP_ID+'-offline'

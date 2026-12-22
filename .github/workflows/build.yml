@@ -19,7 +19,7 @@ jobs:
       - name: Test Debian package upgrades
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.4.8 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.4.9 ]]; then
             old=adguard-vpn-manager_1.0.3_all.deb
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.0.3/$old" -o "$old"
             echo "26ce533e777722355d297c73e16afcc28acc3ba6794baa3513e5e777ba2f23ff  $old" | sha256sum -c -
@@ -112,19 +112,23 @@ jobs:
             curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.7/$stable_147" -o "$stable_147"
             echo "f367bd6216c0e1d3a9bad08ba701b1ce6100a3e7ccd66c539fe7a88d1f7db0c2  $stable_147" | sha256sum -c -
             sudo apt-get install -y "./$stable_147"
+            stable_148=adguard-vpn-manager_1.4.8_all.deb
+            curl -fsSL --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.8/$stable_148" -o "$stable_148"
+            echo "20522bac48379188f0340087f5f42d6128ff9f4c94e81eb20fc41642319c3660  $stable_148" | sha256sum -c -
+            sudo apt-get install -y "./$stable_148"
             sudo sha256sum -c enrollment.sha256
             sudo test ! -e /var/lib/avm/subscription.json
-            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.4.8",upgrade.installed_version())'
+            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target("1.4.9",upgrade.installed_version())'
           fi
           sudo apt-get install -y weston xvfb xauth iputils-ping ./dist/*.deb
-          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.4.8 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" = push && "$(cat VERSION)" = 1.4.9 ]]; then
             sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
             sudo sha256sum -c enrollment.sha256
             sudo test ! -e /var/lib/avm/subscription.json
             echo "Removed legacy subscription cache and preserved account viewing permission"
             sudo /usr/lib/avm/access revoke
-            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.4.8
-            echo "Upgrade from 1.0.3 through 1.4.7 to 1.4.8 preserved enrollment"
+            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = 1.4.9
+            echo "Upgrade from 1.0.3 through 1.4.8 to 1.4.9 preserved enrollment"
 
           fi
       - name: Verify enrollment and network behaviour
@@ -377,7 +381,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.4.8'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.4.9'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -410,7 +414,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.4.8
+          test "$tag" = v1.4.9
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
@@ -425,6 +429,6 @@ jobs:
           with patch.object(updates.subprocess,'run') as request:
               request.return_value.stdout=open('published.json','rb').read()
               target=updates.latest()
-              assert target=='1.4.8' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.2.0','1.2.1','1.3.0','1.3.1','1.4.0','1.4.1','1.4.2','1.4.3','1.4.4','1.4.5','1.4.6','1.4.7'))
-              print('Stable update offered from 1.0.6, RC5, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.1.5, 1.2.0, 1.2.1, 1.3.0, 1.3.1, 1.4.0, 1.4.1, 1.4.2, 1.4.3, 1.4.4, 1.4.5, 1.4.6 and 1.4.7:',target)
+              assert target=='1.4.9' and all(updates.newer(target,v) for v in ('1.0.6','1.1.0~rc5','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.2.0','1.2.1','1.3.0','1.3.1','1.4.0','1.4.1','1.4.2','1.4.3','1.4.4','1.4.5','1.4.6','1.4.7','1.4.8'))
+              print('Stable update offered from 1.0.6, RC5, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.1.4, 1.1.5, 1.2.0, 1.2.1, 1.3.0, 1.3.1, 1.4.0, 1.4.1, 1.4.2, 1.4.3, 1.4.4, 1.4.5, 1.4.6, 1.4.7 and 1.4.8:',target)
           PYTHON

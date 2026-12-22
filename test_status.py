@@ -34,6 +34,11 @@ class Terminal(unittest.TestCase):
         self.assertIn('Kill switch: on',text)
         self.assertIn('192.0.2.4',text)
 
+    def test_unverified_firewall(self):
+        state=dict(mode='error',guard=False,guard_unverified=True)
+        self.assertIn('Kill switch: unverified',self.invoke(state=state)[1])
+        self.assertEqual(json.loads(self.invoke('--json',state=state)[1]),state)
+
     def test_request_is_not_confirmation(self):
         _,text=self.invoke(state=dict(mode='online',requested_location='Toronto',ip='192.0.2.4'))
         self.assertIn('Connected city: unconfirmed',text)

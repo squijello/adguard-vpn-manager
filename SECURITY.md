@@ -18,6 +18,8 @@ The installer is pinned to AdguardTeam/AdGuardVPNCLI commit ec31dc136b755184ec84
 
 Startup, sign-in and intentional disconnect allow ordinary internet. The firewall covers host output and always permits the VPN service and can allow private networks and the active Tailscale service according to Settings. It assumes exclusive use of tun0. Local DNS can travel outside the tunnel. The VPN service can send traffic directly. General exclusions and unlisted destinations in Selective mode can therefore expose the regular IP even with the guard active. The app binds its api.ipify.org IPv4 check to tun0. Its result describes that request only. A cached IP does not prove continuous connectivity.
 
+The root-owned avm-guard.service checks for a missing manager table while /run/avm/guard.armed exists. It runs independently of the desktop for the current boot. A verified guard is adopted on upgrade. Saved preferences alone never arm recovery. Recovery uses the last applied exceptions and exclusive table creation, and won’t overwrite an existing table. Intentional disconnect and disabling the switch disarm recovery. Removal of the table can allow direct traffic until recovery succeeds. The service cannot protect against privileged interference, altered rules in a surviving table or failure of the recovery service itself.
+
 Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Use the Security tab’s private reporting option when available. If unavailable, open an issue asking for a private contact without disclosing technical details.
 
 ## Repair of a user-owned CLI

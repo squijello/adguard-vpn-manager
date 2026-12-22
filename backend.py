@@ -246,17 +246,83 @@ def guarded(tables=None,network=None,refresh=False):
     return True
 
 
+GUARD_SERVICE = 'avm-guard.service'
+
+
+def armed():
+    # Unlike guard.json (last options), this file only exists during protection.
+    return (RUNTIME/'guard.armed').is_file()
+
+
+@contextmanager
+def guard_lock():
+    # Independent of the CLI lock so recovery can run during a slow reconnect.
+    runtime()
+    with (RUNTIME/'guard.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        yield
+
+
+def host_network():
+    # A private network namespace must never start a watchdog in the host.
+    return os.path.samefile('/proc/self/ns/net','/proc/1/ns/net')
+
+
+def arm():
+    (RUNTIME/'guard.armed').touch(mode=0o600)
+    if host_network():
+        run('systemctl','start',GUARD_SERVICE)
+
+
+def adopt_guard():
+    # Upgrades may find a live pre-1.4.9 session or stale options after disconnect.
+    with guard_lock():
+        if armed() or guarded():
+            arm()
+
+
+def install_guard(lan,ts,prefix):
+    run('systemctl', 'start', 'avm.slice')
+    group,inode=tailscale_service() if ts=='auto' else ('',0)
+    run('nft','-f','-',data=prefix+rules(group,lan,ts,inode))
+
+
 def guard(enable,lan='on',ts='auto'):
-    old = f'delete table {TABLE}\n' if has_guard_table() else ''
-    if enable:
-        run('systemctl', 'start', 'avm.slice')
-        group,inode=tailscale_service() if ts=='auto' else ('',0)
-        run('nft', '-f', '-', data=old + rules(group,lan,ts,inode))
-        save_guard_options(lan,ts)
+    with guard_lock():
+        old = f'delete table {TABLE}\n' if has_guard_table() else ''
+        if enable:
+            install_guard(lan,ts,old)
+            save_guard_options(lan,ts)
+            if not guarded():
+                raise RuntimeError('Kill switch verification failed. Check firewall settings.')
+            arm()
+        else:
+            if old:
+                run('nft','-f','-',data=old)
+            (RUNTIME/'guard.armed').unlink(missing_ok=True)
+            if host_network():
+                run('systemctl','stop',GUARD_SERVICE)
+
+
+def recover_guard():
+    with guard_lock():
+        if not armed() or has_guard_table():
+            return
+        opts=guard_options()
+        # Exclusive creation in the same transaction protects a concurrent writer.
+        install_guard(opts['lan'],opts['tailscale'],f'create table {TABLE}\n')
         if not guarded():
-            raise RuntimeError('Kill switch verification failed. Check firewall settings.')
-    elif old:
-        run('nft', '-f', '-', data=old)
+            raise RuntimeError('Restored firewall could not be verified.')
+
+
+def guard_watch():
+    while True:
+        try:
+            recover_guard()
+        except (OSError,ValueError,RuntimeError,TypeError,sp.SubprocessError):
+            print('Firewall recovery failed. Check VPN Manager status.',file=sys.stderr,flush=True)
+            time.sleep(4)
+        time.sleep(1)
 
 
 def routed():
@@ -457,7 +523,7 @@ def guard_status(network,tables=None,refresh=False):
         tables = run('nft','list','tables').splitlines()
     active = guarded(tables,network,refresh=refresh)
     # Keep the control boolean unchanged, but distinguish a failed check from absence.
-    if not active and has_guard_table(tables):
+    if not active and (has_guard_table(tables) or armed()):
         network['guard_unverified'] = True
     return active
 
@@ -472,6 +538,8 @@ def snapshot(cache=None):
     if legacy or external:
         detail = ('Old VPN firewall detected. If you disabled its login service, restart to finish switching.' if legacy else 'Disconnect the other VPN using tun0 to continue.')
         return dict(mode='external', guard=active, error=detail+' VPN Manager is standing by.')
+    if network.get('guard_unverified') and not Path('/sys/class/net/tun0').exists():
+        return dict(mode='error',guard=False,guard_unverified=True,error='Kill switch unverified. Check the firewall before browsing.')
     if active and not Path('/sys/class/net/tun0').exists():
         return dict(mode='error', guard=True, error='Tunnel unavailable. Direct internet is blocked.')
     return routing_status(dict(inspect(cache), guard=active, **network))
@@ -564,7 +632,7 @@ def reconnect_edit(request, apply, recover):
         raise RuntimeError('Connection changed. Reopen settings.')
     previous = session(key)
     location((ROOT/'city').read_text().strip())
-    temporary = not has_guard_table()
+    temporary = not has_guard_table() and not armed()
     if request.get('guard') is not (not temporary):
         raise RuntimeError('Connection changed. Reopen settings.')
     if temporary:
@@ -772,9 +840,13 @@ def connect(city, kill, lan='on', ts='auto'):
     location(city)
     if Path('/sys/class/net/tun0').exists():
         raise RuntimeError('Disconnect the existing tunnel before connecting.')
-    if 'table inet adguard_killswitch' in run('nft','list','tables').splitlines():
+    tables=run('nft','list','tables').splitlines()
+    if 'table inet adguard_killswitch' in tables:
         raise RuntimeError('Existing VPN firewall detected. Stop the legacy VPN first.')
-    guard(kill,lan,ts)
+    if has_guard_table(tables) or armed():
+        raise RuntimeError('Existing kill switch detected. Check firewall status before connecting.')
+    if kill:
+        guard(True,lan,ts)
     configure_profile()
     (ROOT/'city').write_text(city+'\n')
     run('systemctl','restart',UNIT,timeout=65)
@@ -793,7 +865,7 @@ def switch_location(city,kill,lan,ts):
     if 'table inet adguard_killswitch' in tables:
         raise RuntimeError('Legacy VPN firewall detected. No change was made.')
     verify_profile()
-    temporary=not has_guard_table(tables)
+    temporary=not has_guard_table(tables) and not armed()
     if temporary:
         guard(True,lan,ts)
     if not guarded():
@@ -1012,11 +1084,11 @@ def monitor(lock,pool):
                 cache.clear()
         except Exception as exc:
             cache.clear()
+            info=dict(mode='error',error=str(exc),guard=None)
             try:
-                active=guarded()
+                info['guard']=guard_status(info)
             except (OSError, RuntimeError, ValueError, sp.TimeoutExpired, KeyError):
-                active=None
-            info=dict(mode='error',error=str(exc),guard=active)
+                pass
         try:
             if requested:
                 requested=False
@@ -1119,6 +1191,12 @@ def perform(action, city, switch, lan='on', ts='auto'):
 
 if __name__=='__main__':
     try:
+        if sys.argv[1:]==['guard-watch']:
+            guard_watch()
+            sys.exit(0)
+        if sys.argv[1:]==['adopt-guard']:
+            adopt_guard()
+            sys.exit(0)
         if sys.argv[1:]==['secure-profile']:
             secure_profile()
             # Remove only the obsolete 1.4.2 subscription cache on upgrade.

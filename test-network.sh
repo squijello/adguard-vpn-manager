@@ -94,6 +94,31 @@ nft flush chain inet avm_guard output
 python3 -c 'import backend as b; assert not b.guarded()'
 python3 -c 'import backend as b; b.guard(True)'
 echo 'Extra accept and missing rules rejected'
+# Exercise the installed watchdog in this private namespace only.
+mkdir -p /run/systemd/system/avm-guard.service.d
+printf '[Service]\nNetworkNamespacePath=/proc/%s/ns/net\n' "$$" >/run/systemd/system/avm-guard.service.d/test.conf
+systemctl daemon-reload
+systemctl start avm-guard.service
+watcher=$(systemctl show -p MainPID --value avm-guard.service)
+test "$(readlink /proc/$watcher/ns/net)" = "$(readlink /proc/self/ns/net)"
+nft delete table inet avm_guard
+for attempt in {1..50}; do
+    nft list table inet avm_guard >/dev/null 2>&1 && break
+    sleep .2
+done
+if ! python3 -c 'import backend as b; assert b.guarded()'; then
+    journalctl -u avm-guard.service -n 25 --no-pager
+    exit 1
+fi
+traffic restored-after-removal deny allow
+python3 -c 'import backend as b; b.guard(False)'
+sleep 2
+python3 -c 'import backend as b; assert not b.has_guard_table() and not b.armed()'
+traffic deliberate-disconnect allow allow
+systemctl stop avm-guard.service
+rm /run/systemd/system/avm-guard.service.d/test.conf
+systemctl daemon-reload
+python3 -c 'import backend as b; b.guard(True)'
 traffic guarded-wired deny allow
 probe 192.168.50.2
 ip link set wired down
@@ -257,7 +282,7 @@ refresh_tail inactive
 traffic overlay-stopped deny deny
 blocked 192.0.2.2
 rmdir "/sys/fs/cgroup/$group" "/sys/fs/cgroup/${group%/*}"
-nft delete table inet avm_guard
+python3 -c 'import backend as b; b.guard(False)'
 echo 'LAN off, Tailscale off, simulated service startup, restart and shutdown verified'
 
 # A previously installed firewall must bypass even an unresponsive CLI.

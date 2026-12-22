@@ -28,7 +28,7 @@ app_id=io.github.squijello.VpnManager
 for icon in icons/avm*.svg; do
     install -Dm644 "$icon" "$root/usr/share/icons/hicolor/scalable/apps/$app_id${icon#icons/avm}"
 done
-install -Dm644 -t "$root/lib/systemd/system" avm.slice avm-tunnel.service
+install -Dm644 -t "$root/lib/systemd/system" avm.slice avm-tunnel.service avm-guard.service
 mkdir -p "$root/DEBIAN" "$root/usr/share/applications"
 cat > "$root/usr/share/applications/$app_id.desktop" <<DESKTOP
 [Desktop Entry]
@@ -61,6 +61,8 @@ if [ "$1" = remove ]; then
 fi
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop avm-tunnel.service
+    systemctl stop avm-guard.service
+    rm -f /run/avm/guard.armed
     tables=$(nft list tables)
     if echo "$tables" | grep -Fxq 'table inet avm_guard'; then
         nft delete table inet avm_guard
@@ -68,7 +70,7 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop avm.slice
 fi
 REMOVE
-printf '#!/bin/sh\nset -e\n/usr/lib/avm/backend secure-profile\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; fi\n' > "$root/DEBIAN/postinst"
+printf '#!/bin/sh\nset -e\n/usr/lib/avm/backend secure-profile\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; /usr/lib/avm/backend adopt-guard; fi\n' > "$root/DEBIAN/postinst"
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 file="adguard-vpn-manager_$version"_all.deb
 dpkg-deb --root-owner-group --build "$root" "dist/$file"

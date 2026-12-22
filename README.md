@@ -24,16 +24,16 @@ The manager is a GTK desktop app. AdGuard’s CLI still handles the VPN connecti
 
 <a name="installation"></a>
 
-## Install 1.4.8
+## Install 1.4.9
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. Tailscale and local network access are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.8/adguard-vpn-manager_1.4.8_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.8/SHA256SUMS) to the same directory. For upgrades, choose **Quit Interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.9/adguard-vpn-manager_1.4.9_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.4.9/SHA256SUMS) to the same directory. For upgrades, choose **Quit Interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.8_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.4.9_all.deb
 ```
 
 The checksum lets you verify the downloaded package. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -58,6 +58,8 @@ If you’d prefer to let AdGuard choose each time you connect, leave **Fastest a
 2. Select **Continue** and authorize monitoring. The manager can use a trusted CLI at `/usr/local/bin/adguardvpn-cli`. If it’s missing, select **Install** and approve the installation.
 3. Select **Sign in** and complete the process in your browser. The manager uses a separate, machine-wide profile. It won’t copy the credentials from your personal CLI profile.
 4. Select **Connect** and check the city and kill switch status. **Connect at login** is optional. You may be prompted for authorization at login unless you enable [passwordless controls](#optional-passwordless-controls).
+
+While the kill switch is active, a background service checks once a second for a missing firewall table. If it disappears, the service tries to restore it with the same LAN and Tailscale settings. This works even after you quit the interface. Traffic may pass before recovery. If the table exists but the rules can’t be verified, the app warns you and leaves the table in place. Connect at login won’t remove it.
 
 One distinction worth making here is that the kill switch can be toggled on while you’re disconnected. That’s your preference for the **next** connection. You still have direct internet access during setup and after deliberately disconnecting.
 
@@ -268,7 +270,7 @@ Starting with 1.0.6, open **Settings → Check for updates** to query GitHub imm
 
 When upgrading from 1.0.5 or earlier with the VPN connected, the old firewall remains in place. AVM reports its kill switch as off until the new rules can be verified. With the tunnel online, turn the kill switch on in AVM to apply and verify the new policy. Check `avm status` before relying on it.
 
-At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.4.8. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
+At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.4.9. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 
@@ -314,7 +316,7 @@ The connected city comes from AdGuard. A requested location alone stays unconfir
 
 ## Monitoring a connected tunnel
 
-The tray checks the service, process, interface, IPv4 route and guard on each poll. It checks the public IPv4 address via api.ipify.org bound to tun0 in a background worker, initially and roughly every 30 seconds. Checking connection means internet access has not yet been verified. The line below shows the latest kill switch check. Active means the firewall rules matched, off means the manager’s firewall table was absent, and unverified means the app couldn’t confirm either state. A fresh terminal status command still probes tun0 and can take up to the network timeout. These checks sample connectivity and cannot rule out transient leaks.
+The tray checks the service, process, interface, IPv4 route and guard on each poll. It checks the public IPv4 address via api.ipify.org bound to tun0 in a background worker, initially and roughly every 30 seconds. Checking connection means internet access has not yet been verified. The line below shows the latest kill switch check. Active means the firewall rules matched, off means the firewall is absent and recovery is disarmed, and unverified means the app couldn’t confirm protection. A fresh terminal status command still probes tun0 and can take up to the network timeout. These checks sample connectivity and cannot rule out transient leaks.
 
 The CLI can take 27 seconds to report a city. Tracing showed attempts to bind to the physical Wi-Fi interface before it contacted the local VPN socket. The manager grants no new network exception. A single background CLI lookup gets up to 45 seconds. Confirmed cities are shared under /run/avm for the same interface index, PID and process start time. Refresh starts after four minutes. A slow or failed refresh keeps the last confirmed city for that tunnel. A replacement tunnel requires a new confirmation. Until then, the window and tray can display the explicit destination from the running tunnel process. Hover over the connection details to see when confirmation is pending. The status helper keeps requested_location separate from the confirmed city. Standalone status refreshes a missing or stale city, allowing up to 45 seconds for AdGuard before the normal connectivity checks. If the tray is already looking up the city, status shares its result. A city lookup never holds the VPN command lock.
 

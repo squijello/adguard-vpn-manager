@@ -1,0 +1,14 @@
+[Unit]
+Description=Restore missing VPN Manager firewall during protected sessions
+After=avm.slice
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/avm/backend guard-watch
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run/avm
