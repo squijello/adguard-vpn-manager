@@ -452,10 +452,20 @@ def cli_status(timeout=25):
     return info
 
 
+def guard_status(network,tables=None,refresh=False):
+    if tables is None:
+        tables = run('nft','list','tables').splitlines()
+    active = guarded(tables,network,refresh=refresh)
+    # Keep the control boolean unchanged, but distinguish a failed check from absence.
+    if not active and has_guard_table(tables):
+        network['guard_unverified'] = True
+    return active
+
+
 def snapshot(cache=None):
     tables = run('nft', 'list', 'tables').splitlines()
     network={}
-    active = guarded(tables,network,refresh=cache is not None)
+    active = guard_status(network,tables,refresh=cache is not None)
     legacy = 'table inet adguard_killswitch' in tables
     external = (Path('/sys/class/net/tun0').exists() and
                 run('systemctl','is-active',UNIT,check=False) != 'active')
@@ -1103,7 +1113,7 @@ def perform(action, city, switch, lan='on', ts='auto'):
         return
     if info is None:
         info=inspect()
-    info['guard']=guarded(network=info)
+    info['guard']=guard_status(info)
     print(json.dumps(routing_status(info)),flush=True)
 
 

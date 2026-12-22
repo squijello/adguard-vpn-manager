@@ -11,6 +11,19 @@ GUARD_TEXT=b.rules('','off','off')
 
 
 class TestManager(unittest.TestCase):
+    @patch.object(b.vpn_profile,'expected',return_value=None)
+    @patch.object(b,'inspect',return_value=dict(mode='checking'))
+    @patch.object(b.Path,'exists',return_value=True)
+    def test_checking_guard_evidence(self,exists,inspect,expected):
+        for table,active,unverified in [('',False,False),('table '+b.TABLE,False,True),
+                                         ('table '+b.TABLE,True,False)]:
+            with self.subTest(table=table,active=active), patch.object(
+                    b,'run',side_effect=[table,'active']), patch.object(b,'guarded',return_value=active):
+                state=b.snapshot()
+                self.assertEqual(state['mode'],'checking')
+                self.assertIs(state['guard'],active)
+                self.assertIs(state.get('guard_unverified',False),unverified)
+
     def test_city(self):
         self.assertEqual(b.location('New York'), 'New York')
         for value in ['-f','', 'a\nb','Toronto; reboot']:
@@ -220,7 +233,7 @@ class TestConcurrency(unittest.TestCase):
 
 class TestUpdaterEnvironment(unittest.TestCase):
     @patch.object(b,'has_guard_table',return_value=False)
-    @patch.object(b,'guarded',return_value=False)
+    @patch.object(b,'guard_status',return_value=False)
     @patch.object(b,'inspect',return_value={'mode':'offline'})
     @patch.object(b.Path,'exists',return_value=False)
     def test_update_shell_identity(self,*_):

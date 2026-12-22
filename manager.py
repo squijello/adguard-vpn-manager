@@ -1076,13 +1076,18 @@ class Window(Gtk.ApplicationWindow):
             detail='Sign in through your browser to use the manager profile.'
         elif mode=='install':
             detail='Install the AdGuard CLI to get started.'
+        if mode=='checking' or online:
+            protection='Kill switch unverified'
+            if guard is True:
+                protection='Kill switch active'
+            elif guard is False and not info.get('guard_unverified'):
+                protection='Kill switch off'
         if mode=='checking':
-            detail='Verifying internet access through the VPN…'
+            detail='Verifying VPN internet access…\n'+protection
         elif online:
             if info.get('site_mode'):
                 title='Selective VPN' if info['site_mode']=='selective' else 'Site bypass active'
             city=display_location(info)
-            protection='Kill switch active' if guard else 'Kill switch off'
             detail=' · '.join(filter(None,(city,protection)))
             if info.get('ip'):
                 detail+='\n'+info['ip']

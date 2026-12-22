@@ -307,8 +307,15 @@ def smoke(self,app):
             print('Tray startup, manual activation and login attention checks passed')
         else:
             assert self.get_visible()
-        self.show_state(dict(mode='checking',guard=True))
-        assert self.action=='off' and self.tray.get_icon()==APP_ID+'-alert'
+        for state,expected in ((dict(guard=False),'off'),(dict(guard=None),'unverified'),
+                               (dict(guard=False,guard_unverified=True),'unverified'),
+                               (dict(guard=True),'active')):
+            self.show_state(dict(mode='checking',**state))
+            assert self.detail.get_text()=='Verifying VPN internet access…\nKill switch '+expected
+            assert self.action=='off' and not self.kill.get_sensitive()
+        assert self.tray.get_icon()==APP_ID+'-alert'
+        self.show_state(dict(mode='online',guard=False,guard_unverified=True,city='Toronto'))
+        assert self.detail.get_text()=='Toronto · Kill switch unverified'
         for mode in ('online','offline','login','install','error','external'):
             self.show_state(dict(mode=mode,guard=False,city='Toronto'))
             assert ('Toronto' in self.detail.get_text()) == (mode=='online')
