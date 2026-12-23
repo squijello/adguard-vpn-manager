@@ -42,3 +42,20 @@ def ordered(rows):
         match=re.fullmatch(r'(\d{1,6}(?:\.\d+)?) ms',row[3])
         return (float(match[1]) if match else float('inf'),row[0].casefold(),row[2])
     return sorted(rows,key=key)
+
+
+def favourites(values):
+    """Keep only country and city identifiers, independent of ping and row order."""
+    if not isinstance(values,list):
+        return set()
+    return {v for v in values if isinstance(v,str) and re.fullmatch('[A-Z]{2}:.*',v)
+            and valid(v[3:])}
+
+
+def ranked(rows,stars):
+    # A stable partition preserves the existing latency order within each group.
+    return sorted(rows,key=lambda row: favourite_id(row[0],row[2]) not in stars) if stars else rows
+
+
+def favourite_id(city,code):
+    return code+':'+city.casefold()

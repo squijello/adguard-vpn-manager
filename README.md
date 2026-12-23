@@ -24,16 +24,16 @@ The manager is a GTK desktop app. AdGuard’s CLI still handles the VPN connecti
 
 <a name="installation"></a>
 
-## Install 1.6.0
+## Install 1.7.0
 
 Designed for Ubuntu 24.04 and compatible Zorin OS desktops with systemd, cgroup v2, nftables and an AppIndicator host. The CLI must support your architecture. Tailscale and local network access are optional.
 
 **Before installing**, review [network policy](#network-policy) and [security notes](SECURITY.md). The tunnel, VPN account and firewall affect the entire machine. Use a trusted single-user computer. The kill switch does not protect boot, login before connection, or intentional disconnects. Local network access is enabled by default and local DNS may travel outside the VPN.
 
-Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.6.0/adguard-vpn-manager_1.6.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.6.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit Interface** from the tray first. Run these commands in the download directory.
+Download the [Debian package](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.7.0/adguard-vpn-manager_1.7.0_all.deb) and [SHA256SUMS](https://github.com/squijello/adguard-vpn-manager/releases/download/v1.7.0/SHA256SUMS) to the same directory. For upgrades, choose **Quit Interface** from the tray first. Run these commands in the download directory.
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.6.0_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.7.0_all.deb
 ```
 
 The checksum lets you verify the downloaded package. Download both files from the project release. Open **AdGuard VPN Manager** from the application menu or run `avm` as your desktop user.
@@ -96,12 +96,14 @@ Hover over a label or control for an explanation, including why an option might 
 
 Select the arrow beside **VPN location** and search by city, country or country code. You can also type a city directly into the location field and press **Enter**.
 
+Click the star beside a city to keep it just below **Fastest available**. Click it again to remove it from your favourites. Neither action changes your connection.
+
 If you’re disconnected, the manager remembers your choice. **If you’re connected, choosing another city switches immediately.** The kill switch stays in place during the switch. If you normally leave it off, the manager enables it temporarily until it verifies the new session and tunnel IP. A failed restart leaves it on.
 
 <details>
 <summary>How the location list and ping times are updated</summary>
 
-The picker shows Fastest available first, followed by cities in ascending order of estimated latency. Ties sort by city and missing estimates appear last. The selection stays unchanged.
+Favourites and the remaining locations are each sorted by estimated latency. Ties sort by city and missing estimates appear last. Favourites are saved locally with your preferences.
 
 The list refreshes in the background on ordinary startup while signed in and disconnected, after sign-in and after an intentional disconnect. Automatic connection at login skips the startup refresh. The CLI contacts AdGuard using ordinary internet access. Never turn off protection solely to populate the list on an untrusted network. The list is saved under the desktop cache directory in avm/locations.json and remains available during protected sessions. A failed refresh preserves the previous list. If no list is available, open the picker while disconnected to retry. The first setup can proceed before a catalog is available.
 
@@ -175,6 +177,14 @@ With the kill switch active, the split arrow changes from blue to green once you
 To acknowledge the list, choose **General**, clear the search field, review every entry and select **Acknowledge these website exclusions**. Choose **Save** and approve the prompt. Changing just the acknowledgement won’t reconnect the VPN. Clear the checkbox and save to undo it.
 
 The preference applies to this computer. Changing the General list or switching to Selective clears it. A DNS-only change preserves it. The manager compares a root-private fingerprint of the saved list and reports only the acknowledgement flag in status. The indicator can’t verify the route of an individual request.
+
+## Connection details
+
+Open **Settings → Connection details** to check the connection, kill switch, session duration and data transferred through the tunnel. You can leave this page open while you use the VPN. The main window stays the same size.
+
+Duration is measured from the start of the tunnel process, including sleep. The transfer totals come from the current tunnel interface. They’re estimates for that interface, not your subscription usage. Reopening the app doesn’t reset them. When a new tunnel interface is created, it has its own counters. A dash means the figures aren’t available.
+
+If you’re troubleshooting, click **Export diagnostics**. You’ll see the entire report before choosing where to save it. It includes the manager version, connection and kill switch status, whether the tunnel IPv4 check succeeded and whether counters are available. Nothing is uploaded. Review the report before sharing it.
 
 ## Account details
 
@@ -270,7 +280,7 @@ Starting with 1.0.6, open **Settings → Check for updates** to query GitHub imm
 
 When upgrading from 1.0.5 or earlier with the VPN connected, the old firewall remains in place. AVM reports its kill switch as off until the new rules can be verified. With the tunnel online, turn the kill switch on in AVM to apply and verify the new policy. Check `avm status` before relying on it.
 
-At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.6.0. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
+At startup and after the computer wakes from sleep, the app checks GitHub for a stable release if at least six hours have passed since its last attempt. Time asleep or powered off counts. During uninterrupted use it checks daily. The app waits for a verified connection or an ordinary disconnected state before checking. When disconnected, GitHub can see your regular public IP. No account, location or settings are sent. The check time and version are cached under avm/release.json in the desktop cache. Versions through 1.0.2 need one manual upgrade to 1.7.0. Later updates appear in the window and tray. Click the notice to review the release notes, select Update and approve installation through the system prompt. The desktop downloads the package, signed provenance and a temporary checksum-pinned GitHub CLI verifier. No GitHub account is needed. The interface restarts after success. The tunnel service stays running during a normal upgrade. If verification fails, the installer stops. See [security notes](SECURITY.md).
 
 CLI update offers come from disconnected CLI status and are shown only while disconnected. The idle monitor caches a disconnected result for up to two minutes. An explicit status request or an account or connection change triggers fresh checks.
 

@@ -49,6 +49,7 @@ import updates
 import upgrade
 import os
 import tempfile
+import connection
 import recovery
 import onboarding
 import cli_trust
@@ -184,6 +185,7 @@ class Window(Gtk.ApplicationWindow):
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.settings.add(box)
         self.catalog_file=Path(GLib.get_user_cache_dir())/'avm'/'locations.json'
+        self.favourites=locations.favourites(prefs.get("favourites"))
         self.catalog=[]
         self.loading=False
         self.pickers=[]
@@ -246,6 +248,11 @@ class Window(Gtk.ApplicationWindow):
         dialogs.hint(access, 'Allow or revoke passwordless VPN controls and access to account and website details.')
         access.connect('clicked',self.manage_access)
         box.add(access)
+        self.details_button=NavigationRow('Connection details')
+        dialogs.hint(self.details_button,'View the current session or export a private status report.')
+        self.details_button.connect('clicked',self.open_details)
+        box.add(self.details_button)
+        self.build_details()
         self.account_button=NavigationRow('Account details')
         self.account_button.connect('clicked',self.open_account)
         self.account_button.set_sensitive(False)
@@ -274,7 +281,7 @@ class Window(Gtk.ApplicationWindow):
         box.pack_end(footer,False,False,0)
         self.restore_controls=[]
         self.switch_controls=(self.primary,self.kill,self.start,self.city.get_parent(),
-                              self.lan,self.tail,access,self.account_button,self.quantum,self.logout)
+                              self.lan,self.tail,access,self.details_button,self.account_button,self.quantum,self.logout)
         self.update=Gtk.Button()
         dialogs.hint(self.update, 'Update the shared AdGuard VPN command-line client.',
                      'Disconnect and allow internet access before updating the VPN client.')
@@ -322,6 +329,74 @@ class Window(Gtk.ApplicationWindow):
         else:
             self.auto=False
             self.setup_page()
+
+    def build_details(self):
+        self.details=Gtk.ScrolledWindow()
+        self.details.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        self.pages.add_named(self.details,'details')
+        box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
+        self.details.add(box)
+        self.stats_timer=None
+        self.fields=[]
+        for title in ('Status','Kill switch','Duration','Downloaded','Uploaded'):
+            if title=='Duration':
+                box.add(Gtk.Separator())
+            value=Gtk.Label(xalign=1,wrap=True,max_width_chars=18)
+            self.row(box,title,value)
+            self.fields.append(value)
+        note=Gtk.Label(wrap=True,xalign=0,max_width_chars=32)
+        note.set_text('Totals cover the current tunnel only. A new tunnel starts a new session.')
+        note.get_style_context().add_class('dim-label')
+        box.pack_start(note,True,True,0)
+        self.export_button=Gtk.Button(label='Export diagnostics…')
+        dialogs.hint(self.export_button,'Preview a private status report and save it locally. Nothing is sent.')
+        self.export_button.connect('clicked',self.export_report)
+        box.add(self.export_button)
+
+    def open_subpage(self,page,title):
+        self.profiles.cancel_view()
+        self.set_title(title)
+        self.navigation.set_tooltip_text('Back to Settings')
+        self.navigation.get_accessible().set_name('Back to Settings')
+        self.pages.set_visible_child(page)
+        page.get_vadjustment().set_value(0)
+        self.navigation.grab_focus()
+
+    def open_details(self,*_):
+        if self.busy or self.stats_timer is not None:
+            return
+        self.open_subpage(self.details,'Connection details')
+        self.refresh_details()
+        self.stats_timer=GLib.timeout_add_seconds(1,self.refresh_details)
+
+    def refresh_details(self):
+        values=(connection.STATES.get(self.info.get('mode'),'Unknown'),
+                connection.protection(self.info),*connection.stats(self.info))
+        for label,value in zip(self.fields,values):
+            label.set_text(value)
+        return True
+
+    def export_report(self,*_):
+        report=connection.report(self.info,VERSION)
+        preview=dialogs.message(self,'Review diagnostics',report+'\nOnly the text above will be saved. Nothing is sent.',action='Save…')
+        if dialogs.run(preview)!=Gtk.ResponseType.OK:
+            return
+        chooser=Gtk.FileChooserNative.new('Save diagnostics',self,Gtk.FileChooserAction.SAVE,'Save','Cancel')
+        try:
+            chooser.set_local_only(True)
+            chooser.set_current_name('avm-diagnostics.txt')
+            chooser.set_do_overwrite_confirmation(True)
+            if chooser.run()!=Gtk.ResponseType.ACCEPT:
+                return
+            target=chooser.get_filename()
+        finally:
+            chooser.destroy()
+        try:
+            if not target:
+                raise OSError
+            connection.write_private(Path(target),report)
+        except OSError:
+            dialogs.run(dialogs.message(self,'Could not save diagnostics','Choose a writable folder and try again.',error=True))
 
     def build_account(self):
         self.account=Gtk.ScrolledWindow()
@@ -379,14 +454,8 @@ class Window(Gtk.ApplicationWindow):
     def open_account(self,*_):
         if not self.can_view_account():
             return
-        self.profiles.cancel_view()
         self.clear_account()
-        self.set_title('Account details')
-        self.navigation.set_tooltip_text('Back to Settings')
-        self.navigation.get_accessible().set_name('Back to Settings')
-        self.pages.set_visible_child(self.account)
-        self.account.get_vadjustment().set_value(0)
-        self.navigation.grab_focus()
+        self.open_subpage(self.account,'Account details')
         for key in ('status','devices'):
             self.account_fields[key].get_parent().hide()
         self.email_label.set_text('Email')
@@ -523,8 +592,12 @@ class Window(Gtk.ApplicationWindow):
         self.navigation.set_tooltip_text(label)
         self.navigation.get_accessible().set_name(label)
         self.set_title('Settings' if settings else 'AdGuard VPN Manager')
-        returning=self.pages.get_visible_child_name()=='account'
-        if returning:
+        previous=self.pages.get_visible_child_name()
+        returning=previous in ('account','details')
+        if self.stats_timer is not None:
+            GLib.source_remove(self.stats_timer)
+            self.stats_timer=None
+        if previous=='account':
             self.clear_account()
         self.profiles.cancel_view()
         self.pages.set_visible_child_name('settings' if settings else 'connection')
@@ -701,6 +774,25 @@ class Window(Gtk.ApplicationWindow):
         note.set_no_show_all(True)
         refresh.set_no_show_all(True)
         box.add(refresh)
+        def update_star(button,identity,city):
+            starred=identity in self.favourites
+            icon='starred-symbolic' if starred else 'non-starred-symbolic'
+            button.set_image(Gtk.Image.new_from_icon_name(icon,Gtk.IconSize.MENU))
+            hint=f'Remove {city} from favourites' if starred else f'Add {city} to favourites'
+            button.set_tooltip_text(hint)
+            button.get_accessible().set_name(hint)
+
+        def toggle_star(button,identity):
+            self.favourites.symmetric_difference_update({identity})
+            if entry is self.city:
+                try:
+                    self.save()
+                except OSError:
+                    self.favourites.symmetric_difference_update({identity})
+                    dialogs.run(dialogs.message(self,'Could not save favourites','Check your configuration folder permissions.',error=True))
+                    return
+            render()
+
         def choose(_,item):
             entry.set_text(item.destination)
             pop.popdown()
@@ -710,7 +802,7 @@ class Window(Gtk.ApplicationWindow):
             for item in items.get_children():
                 items.remove(item)
             query=locations.search_key(search.get_text().strip())
-            rows=[[locations.FASTEST,'','','']]+self.catalog
+            rows=[[locations.FASTEST,'','','']]+locations.ranked(self.catalog,self.favourites)
             current=entry.get_text().strip()
             if (locations.valid(current) and current!=locations.FASTEST and
                     not any(current.casefold()==r[0].casefold() for r in self.catalog)):
@@ -728,6 +820,13 @@ class Window(Gtk.ApplicationWindow):
                 line.set_margin_bottom(6)
                 line.pack_start(Gtk.Label(label=' · '.join(filter(None,(city,country))),
                                           xalign=0,wrap=True,max_width_chars=24),True,True,0)
+                if code:
+                    identity=locations.favourite_id(city,code)
+                    star=Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+                    star.get_style_context().add_class('image-button')
+                    update_star(star,identity,city)
+                    star.connect('clicked',toggle_star,identity)
+                    line.pack_end(star,False,False,0)
                 if ping:
                     line.pack_end(Gtk.Label(label=ping,xalign=1),False,False,0)
                 item.add(line)
@@ -965,8 +1064,10 @@ class Window(Gtk.ApplicationWindow):
 
     def save(self,*_):
         PREFS.parent.mkdir(parents=True,exist_ok=True)
-        city=self.saved_city
-        PREFS.write_text(json.dumps(dict(city=city,guard=self.prefer_guard,lan=self.network[0],tailscale=self.network[1])))
+        prefs=dict(city=self.saved_city,guard=self.prefer_guard,lan=self.network[0],tailscale=self.network[1])
+        if self.favourites:
+            prefs['favourites']=sorted(self.favourites)
+        connection.write_private(PREFS,json.dumps(prefs))
 
     def manage_access(self,*_):
         response=dialogs.run(dialogs.permissions(self))
@@ -1070,6 +1171,8 @@ class Window(Gtk.ApplicationWindow):
             self.profiles.reset()
         self.info=info.copy()
         self.info.pop("started",None)
+        if self.stats_timer is not None:
+            self.refresh_details()
         mode=info['mode']
         online=mode=='online'
         self.city.get_parent().set_sensitive(mode in ('online','offline'))
@@ -1088,11 +1191,7 @@ class Window(Gtk.ApplicationWindow):
         elif mode=='install':
             detail='Install the AdGuard CLI to get started.'
         if mode=='checking' or online:
-            protection='Kill switch unverified'
-            if guard is True:
-                protection='Kill switch active'
-            elif guard is False and not info.get('guard_unverified'):
-                protection='Kill switch off'
+            protection='Kill switch '+connection.protection(info).lower()
         if mode=='checking':
             detail='Verifying VPN internet access…\n'+protection
         elif online:

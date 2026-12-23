@@ -1185,6 +1185,12 @@ def refresh_path(info,cache,pool):
         cache['probe']=pool.submit(public_ip)
     if 'ip' in cache and age<45:
         info.update(mode='online',ip=cache['ip'])
+        try:
+            interface,_,ticks=session(cache['key'])
+            info['tunnel']=[interface,ticks]
+        except (OSError,ValueError,IndexError):
+            # Statistics are optional and never affect the connectivity verdict.
+            pass
         refresh_city(info,cache,pool)
         add_request(info,cache['key'])
 

@@ -231,6 +231,21 @@ def smoke(self,app):
                 _,listing,draw=entry.location_menu
                 draw()
                 assert [r.destination for r in listing.get_children()][:3]==[locations.FASTEST,'Toronto','New York']
+            with tempfile.TemporaryDirectory() as folder, patch('__main__.PREFS',Path(folder)/'prefs'), patch.object(self,'execute') as request:
+                search,items,render=self.city.location_menu
+                def star(index):
+                    return next(w for w in items.get_children()[index].get_child().get_children() if isinstance(w,Gtk.Button))
+                original=self.city.get_text()
+                star(2).clicked()
+                assert items.get_children()[1].destination=='New York'
+                assert json.loads(avm.PREFS.read_text())['favourites']==['US:new york']
+                assert 'Remove' in star(1).get_tooltip_text()
+                star(1).clicked()
+                assert items.get_children()[1].destination=='Toronto'
+                assert 'favourites' not in json.loads(avm.PREFS.read_text())
+                assert self.city.get_text()==original
+                request.assert_not_called()
+            print('Favourites persisted without changing the selected VPN')
             print('Automatic location refresh, retry, cache and latency ordering verified')
             search,items,render=self.destination.location_menu
             for term,target in [('can','Toronto'),('US','New York'),('fast','Fastest available')]:
@@ -531,8 +546,37 @@ def check_layout(self,app,step):
             self.navigation.clicked()
         elif step==13:
             assert self.settings.get_mapped()
-            self.iconify()
+            self.details_button.clicked()
         elif step==14:
+            assert self.details.get_mapped() and self.get_title()=='Connection details'
+            assert height==self.compact_height and self.stats_timer is not None
+            with patch.object(avm.connection,'stats',return_value=('01:23:45','12.0 MiB','45.0 KiB')):
+                self.show_state(dict(mode='online',guard=True,ip='192.0.2.1',city='Toronto'))
+                assert [w.get_text() for w in self.fields]==['Connected','Active','01:23:45','12.0 MiB','45.0 KiB']
+            with patch.object(dialogs,'message'), patch.object(dialogs,'run',return_value=Gtk.ResponseType.CANCEL), patch.object(avm.connection,'write_private') as save:
+                self.export_button.clicked()
+                save.assert_not_called()
+            import tempfile
+            with tempfile.TemporaryDirectory() as folder, patch.object(dialogs,'message') as preview, patch.object(dialogs,'run',return_value=Gtk.ResponseType.OK), patch.object(Gtk,'FileChooserNative') as native:
+                target=Path(folder)/'diagnostics.txt'
+                chooser=native.new.return_value
+                chooser.run.return_value=Gtk.ResponseType.ACCEPT
+                chooser.get_filename.return_value=str(target)
+                self.export_button.clicked()
+                saved=target.read_text()
+                assert preview.call_args.args[2].startswith(saved)
+                assert '192.0.2.1' not in saved and 'Toronto' not in saved
+                chooser.destroy.assert_called_once()
+            self.show_state(dict(mode='offline',guard=False))
+            assert [w.get_text() for w in self.fields][2:]==['—']*3
+            self.navigation.clicked()
+            assert self.stats_timer is None
+            self.show_state(dict(mode='online',city='Toronto',guard=True,ip='192.0.2.1'))
+            print('Connection details, diagnostic cancellation and session clearing verified')
+        elif step==15:
+            assert self.settings.get_mapped()
+            self.iconify()
+        elif step==16:
             self.deiconify()
             self.present()
         else:

@@ -1,8 +1,8 @@
-If you lose a protected VPN connection, the manager now waits for the network to return and gives AdGuard a chance to recover. If the tunnel stays down, it retries your selected location with both kill switch filters in place.
+If you tend to use the same few locations, click the star beside each one. Your favourites stay just below Fastest available. Starring a city won’t change your connection.
 
-You’ll get a desktop notification if the manager loses confirmation of your connection or protection, and another when it verifies both again. Notifications don’t include your IP address or location.
+Open Settings → Connection details to see how long the current tunnel has been running and how much data it’s transferred. No usage history is saved.
 
-Recovery works with the interface closed. Choosing Disconnect cancels it. Connections with the kill switch off are left alone.
+If you need help troubleshooting, you can preview a short diagnostic report before saving it. It leaves out your location, IP address, account, DNS settings, website lists and traffic totals. Nothing is sent automatically.
 
 ## Installation
 
@@ -11,7 +11,7 @@ Choose Settings → Check for updates in AdGuard VPN Manager and approve the ins
 For a manual upgrade, quit the interface from the tray first. Download the package and SHA256SUMS to the same directory and run
 
 ```bash
-sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.6.0_all.deb
+sha256sum -c SHA256SUMS && sudo apt install ./adguard-vpn-manager_1.7.0_all.deb
 ```
 
-[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.6.0/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.6.0/SECURITY.md)
+[Installation guide](https://github.com/squijello/adguard-vpn-manager/blob/v1.7.0/README.md) · [Security notes](https://github.com/squijello/adguard-vpn-manager/blob/v1.7.0/SECURITY.md)

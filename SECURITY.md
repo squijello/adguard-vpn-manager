@@ -22,6 +22,8 @@ The root-owned avm-guard.service listens for kernel table deletion events and po
 
 Protected-session recovery uses a separate worker in the existing firewall service. The root-owned /run/avm/reconnect marker records eligibility for this boot. A failed initial connection, a temporary firewall or saved preferences alone cannot enable it. The worker checks the live filters, CLI trust, saved destination and tunnel ownership before requesting a restart of the fixed manager unit. It never calls the ordinary disconnect action or changes firewall policy. Network changes and long pauses can trigger a fresh tunnel-bound IPv4 check against the same provider used by the interface. A prolonged failure of that check after a network transition can cause a restart even if the tunnel is working. Physical suspend and resume behaviour depends on the host.
 
+The location stars are stored in the desktop preferences. The interface reads tunnel counters only while Connection details is open and keeps no traffic history. The optional diagnostic report uses fixed status labels and a validated manager version. It omits raw errors, logs, timestamps, interface identifiers, IP addresses, locations, account data, DNS settings, exclusions, duration and traffic totals. The app previews the report, then saves only to a user-selected local path with owner-only permissions. A synchronized folder may upload files independently.
+
 Report suspected security issues privately to the maintainer. Do not post credentials, device codes, configuration files, home IPs or raw logs. Use the Security tab’s private reporting option when available. If unavailable, open an issue asking for a private contact without disclosing technical details.
 
 ## Repair of a user-owned CLI
