@@ -448,6 +448,24 @@ def check_layout(self,app,step):
                 return lower.translate_coordinates(self.settings,0,0)[1]-top
             picker_button=self.city.get_parent().get_children()[-1]
             assert gap(picker_button,self.quantum)==gap(self.lan,self.tail)==12
+            for page in (self.settings,self.account,self.details):
+                assert not page.get_overlay_scrolling()
+            adjustment=self.settings.get_vadjustment()
+            overflow=adjustment.get_upper()-adjustment.get_page_size()
+            bar=self.settings.get_vscrollbar()
+            display=self.get_display()
+            area=(display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
+            if area.height>=650:
+                assert overflow<=0 and not bar.get_mapped(),(area.height,height,overflow)
+                assert self.check_button.translate_coordinates(self.settings,0,
+                       self.check_button.get_allocated_height())[1]<=self.settings.get_allocated_height()
+            if overflow>0:
+                assert bar.get_mapped()
+                edge=bar.translate_coordinates(self.settings,0,0)[0]
+                for control in (self.quantum,self.lan,self.tail,self.check_button):
+                    right=control.translate_coordinates(self.settings,control.get_allocated_width(),0)[0]
+                    assert right<edge,(right,edge)
+            print('Settings work area, page, overflow',area.height,adjustment.get_page_size(),overflow)
             self.check_button.grab_focus()
             print('Settings kept the original window size',width,height)
             self.city.set_text('Montreal')

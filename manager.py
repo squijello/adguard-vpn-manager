@@ -128,9 +128,7 @@ class Window(Gtk.ApplicationWindow):
         self.panel.add(self.pages)
         self.summary=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=16,valign=Gtk.Align.CENTER)
         self.pages.add_named(self.summary,'connection')
-        self.settings=Gtk.ScrolledWindow()
-        self.settings.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
-        self.pages.add_named(self.settings,'settings')
+        self.settings=self.scroll_page('settings')
         header=Gtk.HeaderBar(show_close_button=True,has_subtitle=False)
         self.navigation=Gtk.Button()
         self.navigation.connect('clicked',self.navigate)
@@ -268,8 +266,8 @@ class Window(Gtk.ApplicationWindow):
         # The normal page change clears account data and cancels pending views.
         self.connect('hide', lambda window: window.show_page(False))
         self.show_page(False)
-        box.add(Gtk.Separator(margin_top=6,margin_bottom=13))
-        footer=Gtk.Box(spacing=8)
+        box.add(Gtk.Separator(margin_top=6,margin_bottom=16))
+        footer=Gtk.Box(spacing=12)
         about=Gtk.Label(label=f'Unofficial client\n{VERSION}',xalign=0)
         about.set_opacity(0.72)
         footer.pack_start(about,True,True,0)
@@ -316,13 +314,20 @@ class Window(Gtk.ApplicationWindow):
         self.tray.set_status(Tray.IndicatorStatus.ACTIVE)
         # Realize the contents without mapping a window at graphical login.
         self.panel.show_all()
-        # Reserve space for the header, desktop panel and window border.
+        # Measure once before mapping so opening Settings never grows the
+        # window downwards. GTK reports content and work area in logical pixels.
         display=self.get_display()
         monitor=display.get_primary_monitor() or display.get_monitor(0)
-        available=monitor.get_workarea().height if monitor else 0
-        height=max(336,min(412,available-144))
-        self.summary.set_spacing(16+(height-336)//12)
-        self.pages.set_size_request(max(312,box.get_preferred_width()[1]),height)
+        width=max(312,box.get_preferred_width()[1])
+        natural=box.get_preferred_height_for_width(width)[1]
+        available=monitor.get_workarea().height-144 if monitor else natural
+        height=max(336,min(natural,available))
+        if height<natural:
+            # Leave a gap between the reserved scrollbar and the switches.
+            box.set_margin_end(8)
+            width+=8+self.settings.get_vscrollbar().get_preferred_width()[1]
+        self.summary.set_spacing(min(26,16+(height-336)//12))
+        self.pages.set_size_request(width,height)
         if smoke:
             from gtk_smoke import smoke as run_smoke
             GLib.idle_add(run_smoke,self,app)
@@ -332,10 +337,15 @@ class Window(Gtk.ApplicationWindow):
             self.auto=False
             self.setup_page()
 
+    def scroll_page(self,name):
+        page=Gtk.ScrolledWindow()
+        page.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        page.set_overlay_scrolling(False)
+        self.pages.add_named(page,name)
+        return page
+
     def build_details(self):
-        self.details=Gtk.ScrolledWindow()
-        self.details.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
-        self.pages.add_named(self.details,'details')
+        self.details=self.scroll_page('details')
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         self.details.add(box)
         self.stats_timer=None
@@ -401,9 +411,7 @@ class Window(Gtk.ApplicationWindow):
             dialogs.run(dialogs.message(self,'Could not save diagnostics','Choose a writable folder and try again.',error=True))
 
     def build_account(self):
-        self.account=Gtk.ScrolledWindow()
-        self.account.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
-        self.pages.add_named(self.account,'account')
+        self.account=self.scroll_page('account')
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
         self.account.add(box)
         self.account_generation=0
