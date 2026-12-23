@@ -22,6 +22,8 @@ ROOT = Path('/var/lib/avm')
 if __name__ == '__main__':
     sys.path.insert(0, '/usr/lib/avm')
 import locations
+import recovery
+import threading
 import guard_events
 import route_guard
 import vpn_profile
@@ -290,7 +292,7 @@ def arm(restart=False):
         run('systemctl','restart' if restart else 'start',GUARD_SERVICE)
 
 
-def adopt_guard():
+def adopt_guard(upgrade=False):
     # Upgrades may find a live pre-1.4.9 session or stale options after disconnect.
     with guard_lock():
         if armed() or guarded(primary_only=True):
@@ -300,6 +302,16 @@ def adopt_guard():
             except (OSError,RuntimeError,ValueError,sp.SubprocessError):
                 # Do not break dpkg or remove the running primary on unsupported kernels.
                 print('Secondary guard unavailable. Check VPN Manager before browsing.',file=sys.stderr)
+                return
+    if upgrade and host_network() and armed():
+        # A retained firewall alone never grants reconnect permission. Keep
+        # the slow network check outside the watchdog's firewall lock.
+        try:
+            with (ROOT/'lock').open('rb') as lock:
+                if try_lock(lock) and armed() and guarded() and tunnel_key() and inspect()['mode']=='online':
+                    set_recovery(True)
+        except (OSError,RuntimeError,ValueError,sp.SubprocessError):
+            print('Existing session not verified. Reconnect to enable recovery.',file=sys.stderr)
 
 
 def install_guard(lan,ts,prefix):
@@ -325,6 +337,7 @@ def guard(enable,lan='on',ts='auto'):
                 route_guard.remove(run,RUNTIME/'route.armed')
             if old:
                 run('nft','-f','-',data=old)
+            set_recovery(False)
             (RUNTIME/'guard.armed').unlink(missing_ok=True)
             if host_network():
                 run('systemctl','stop',GUARD_SERVICE)
@@ -341,7 +354,93 @@ def recover_guard():
             raise RuntimeError('Restored firewall could not be verified.')
 
 
+def set_recovery(enabled):
+    # A verified tunnel and an installed firewall are distinct. In particular,
+    # failed connects and temporary edit guards never grant permission to retry.
+    intent=RUNTIME/'reconnect'
+    if enabled:
+        intent.touch(mode=0o600)
+    else:
+        intent.unlink(missing_ok=True)
+
+
+def uplinks():
+    routes=json.loads(run('ip','-j','-4','route','show','default'))
+    return sorted((r['dev'],r.get('gateway',''),r.get('prefsrc','')) for r in routes
+                  if r.get('dev') not in (None,'tun0','tailscale0','lo')
+                  and 'linkdown' not in r.get('flags',[]))
+
+
+def recovery_health(check_path):
+    # None means leave the session alone, e.g. another VPN owns the device.
+    if not Path('/sys/class/net/tun0').exists():
+        state=run('systemctl','is-active',UNIT,check=False)
+        return False if state in ('active','failed') else None
+    try:
+        key=tunnel_key(require_route=False)
+    except TunnelPending:
+        return None
+    if not key:
+        return None
+    if not routed():
+        return False
+    if check_path:
+        try:
+            public_ip()
+        except (OSError,ValueError,RuntimeError,sp.SubprocessError):
+            return False
+    return True
+
+
+def retry_tunnel(plan,stamp):
+    # Observe without holding the control lock. A user disconnect takes priority.
+    now=time.clock_gettime(time.CLOCK_BOOTTIME)
+    if not plan.sample(now,uplinks()):
+        return
+    healthy=recovery_health(plan.check_path)
+    if healthy is None or not plan.due(now,healthy):
+        return
+    with (ROOT/'lock').open('rb') as lock, (ROOT/'command.lock').open('rb') as command:
+        if not try_lock(lock) or not try_lock(command):
+            return
+        # Release the reservation immediately so Disconnect can queue behind us.
+        fcntl.flock(command,fcntl.LOCK_UN)
+        if not armed() or (RUNTIME/'reconnect').stat().st_mtime_ns!=stamp:
+            return
+        tables=run('nft','list','tables').splitlines()
+        if 'table inet adguard_killswitch' in tables or not guarded(tables):
+            return
+        check_cli()
+        location((ROOT/'city').read_text().strip())
+        current=recovery_health(False)
+        if uplinks()!=plan.network or current is None or (current and not plan.check_path):
+            return
+        plan.requested(now)
+        # Queue under the lock. A subsequent stop cancels the job. Never hold
+        # the user controls or the firewall repair loop during a CLI restart.
+        run('systemctl','--no-block','restart',UNIT,timeout=5)
+
+
+def recovery_loop():
+    stamp=None
+    while True:
+        time.sleep(5)
+        try:
+            current=(RUNTIME/'reconnect').stat().st_mtime_ns
+            if current!=stamp:
+                plan=recovery.Retry()
+                stamp=current
+            retry_tunnel(plan,current)
+        except FileNotFoundError:
+            stamp=None
+        except (OSError,ValueError,RuntimeError,sp.SubprocessError,KeyError,TypeError):
+            # An uncertain observation is never permission to restart.
+            continue
+
+
 def guard_watch():
+    if host_network():
+        threading.Thread(target=recovery_loop,daemon=True).start()
     events=guard_events.Events()
     while True:
         try:
@@ -365,12 +464,12 @@ class StatusTimeout(RuntimeError):
     pass
 
 
-def tunnel_key():
+def tunnel_key(require_route=True):
     """Identify a live process in this unit and this instance of tun0."""
     index = Path('/sys/class/net/tun0/ifindex')
     if not index.exists() or run('systemctl','is-active',UNIT,check=False) != 'active':
         return None
-    if not routed():
+    if require_route and not routed():
         raise TunnelPending('The manager IPv4 route is not on tun0.')
     group = Path('/sys/fs/cgroup/avm.slice') / UNIT / 'cgroup.procs'
     try:
@@ -569,7 +668,9 @@ def snapshot(cache=None):
     if network.get('guard_unverified') and not Path('/sys/class/net/tun0').exists():
         return dict(mode='error',guard=False,guard_unverified=True,error='Kill switch unverified. Check the firewall before browsing.')
     if active and not Path('/sys/class/net/tun0').exists():
-        return dict(mode='error', guard=True, error='Tunnel unavailable. Direct internet is blocked.')
+        detail=('VPN interrupted. Automatic recovery enabled.' if (RUNTIME/'reconnect').is_file()
+                else 'Tunnel unavailable. Direct internet is blocked.')
+        return dict(mode='error',guard=True,error=detail)
     return routing_status(dict(inspect(cache), guard=active, **network))
 
 
@@ -680,6 +781,7 @@ def reconnect_edit(request, apply, recover):
             recover(committed)
             restart_profile(previous)
         except Exception:
+            set_recovery(False)
             # Do not leave an unverified tunnel available via the tun0 exception.
             run('systemctl','stop',UNIT,timeout=75,check=False)
             require_guard()
@@ -900,6 +1002,7 @@ def switch_location(city,kill,lan,ts):
         raise RuntimeError('Cannot verify the kill switch. Switching cancelled.')
     # Restart invokes the unit stop/start without the ordinary disconnect path,
     # which would open the firewall. Never remove protection on failure.
+    set_recovery(False)
     (ROOT/'city').write_text(city+'\n')
     run('systemctl','restart',UNIT,timeout=85)
     info=verify_connection()
@@ -1166,6 +1269,7 @@ def perform(action, city, switch, lan='on', ts='auto'):
         return
     info=None
     if action=='off':
+        set_recovery(False)
         run('systemctl','stop',UNIT,timeout=70)
         guard(False)
     elif action=='switch':
@@ -1214,6 +1318,8 @@ def perform(action, city, switch, lan='on', ts='auto'):
     if info is None:
         info=inspect()
     info['guard']=guard_status(info)
+    if action in ('on','autoconnect','guard','switch'):
+        set_recovery(info['mode']=='online' and info['guard'] and armed())
     print(json.dumps(routing_status(info)),flush=True)
 
 
@@ -1225,10 +1331,13 @@ if __name__=='__main__':
                     route_guard.remove(run,RUNTIME/'route.armed')
             sys.exit(0)
         if sys.argv[1:]==['guard-watch']:
+            # The sandbox is read-only outside /run/avm. Only legacy rule reads
+            # and disposable namespace comparisons run here, never host writes.
+            ENV['XTABLES_LOCKFILE']=str(RUNTIME/'verify.lock')
             guard_watch()
             sys.exit(0)
-        if sys.argv[1:]==['adopt-guard']:
-            adopt_guard()
+        if sys.argv[1:] in (['adopt-guard'],['adopt-session']):
+            adopt_guard(upgrade=sys.argv[1]=='adopt-session')
             sys.exit(0)
         if sys.argv[1:]==['secure-profile']:
             secure_profile()

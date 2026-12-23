@@ -144,7 +144,7 @@ def smoke(self,app):
             with patch('__main__.worker') as launch, patch.object(self,'confirm',return_value=False):
                 for trigger in (self.offer.clicked,self.tray_offer.activate):
                     trigger()
-                    assert self.upgrading and not self.quit_item.get_sensitive()
+                    assert self.busy and not self.quit_item.get_sensitive()
                     launch.assert_called_once_with(self.load_notes,'2.0.1')
                     self.review_upgrade('2.0.1','Test release')
                     assert not self.busy and self.quit_item.get_sensitive()
@@ -154,13 +154,13 @@ def smoke(self,app):
                  patch.object(GLib,'idle_add',side_effect=lambda fn,*args:fn(*args)), \
                  patch.object(Gtk,'MessageDialog') as dialog, patch('__main__.worker') as reap:
                 proc.return_value.communicate.side_effect=sp.TimeoutExpired('pkexec',300)
-                self.busy=self.upgrading=True
+                self.busy=True
                 self.panel.set_sensitive(False)
                 self.install_upgrade('2.0.1')
                 assert proc.return_value.communicate.call_args.kwargs['timeout']==300
                 proc.return_value.stdin.close.assert_called_once()
                 reap.assert_called_once_with(proc.return_value.wait)
-                assert not self.busy and not self.upgrading and self.panel.get_sensitive()
+                assert not self.busy and self.panel.get_sensitive()
                 dialog.return_value.format_secondary_text.assert_called_once_with(
                     'Installation failed. Check the installed version before retrying.')
                 print('Update timeout restored the interface')
@@ -307,6 +307,16 @@ def smoke(self,app):
             print('Tray startup, manual activation and login attention checks passed')
         else:
             assert self.get_visible()
+        with patch.object(self,'notify_connection') as notify:
+            self.show_state(dict(mode='online',guard=True,started=self.last_command))
+            notify.reset_mock()
+            for _ in range(2):
+                self.show_state(dict(mode='error',guard=True,started=self.last_command))
+            assert notify.call_count==1
+            self.show_state(dict(mode='online',guard=True,started=self.last_command))
+            assert notify.call_count==2
+            self.done('off',dict(mode='offline',guard=False),None)
+            assert notify.call_count==2
         for state,expected in ((dict(guard=False),'off'),(dict(guard=None),'unverified'),
                                (dict(guard=False,guard_unverified=True),'unverified'),
                                (dict(guard=True),'active')):

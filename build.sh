@@ -22,7 +22,7 @@ install -Dm644 io.github.squijello.avm.policy "$root/usr/share/polkit-1/actions/
 install -Dm644 onboarding.py "$root/usr/lib/avm/onboarding.py"
 install -Dm644 cli_trust.py "$root/usr/lib/avm/cli_trust.py"
 install -Dm644 locations.py "$root/usr/lib/avm/locations.py"
-install -Dm644 guard_events.py route_guard.py dialogs.py gtk_smoke.py cli_settings.py vpn_profile.py profile_ui.py updates.py VERSION -t "$root/usr/lib/avm"
+install -Dm644 recovery.py guard_events.py route_guard.py dialogs.py gtk_smoke.py cli_settings.py vpn_profile.py profile_ui.py updates.py VERSION -t "$root/usr/lib/avm"
 install -Dm755 manager.py "$root/usr/bin/avm"
 app_id=io.github.squijello.VpnManager
 for icon in icons/avm*.svg; do
@@ -60,8 +60,9 @@ if [ "$1" = remove ]; then
     rm -f /etc/polkit-1/rules.d/49-avm-control-[0-9]*.rules
 fi
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-    systemctl stop avm-tunnel.service
     systemctl stop avm-guard.service
+    rm -f /run/avm/reconnect
+    systemctl stop avm-tunnel.service
     /usr/lib/avm/backend remove-secondary
     rm -f /run/avm/guard.armed
     tables=$(nft list tables)
@@ -71,7 +72,19 @@ if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop avm.slice
 fi
 REMOVE
-printf '#!/bin/sh\nset -e\n/usr/lib/avm/backend secure-profile\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; /usr/lib/avm/backend adopt-guard; fi\n' > "$root/DEBIAN/postinst"
+cat > "$root/DEBIAN/postinst" <<'INSTALL'
+#!/bin/sh
+set -eu
+/usr/lib/avm/backend secure-profile
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 1.6.0; then
+        /usr/lib/avm/backend adopt-session
+    else
+        /usr/lib/avm/backend adopt-guard
+    fi
+fi
+INSTALL
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 file="adguard-vpn-manager_$version"_all.deb
 dpkg-deb --root-owner-group --build "$root" "dist/$file"

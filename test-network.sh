@@ -149,6 +149,70 @@ ip link set tun0 name wired
 ip link set wired up
 ip -6 addr replace 2001:db8::1/64 dev wired nodad
 traffic tunnel-loss deny allow
+# Test the installed retry path in the watchdog sandbox. The disposable unit
+# has no VPN binary, credentials or external network access.
+fixture="avm-recovery-$$.service"
+cat > "/run/systemd/system/$fixture" <<EOF
+[Unit]
+Description=AVM retry fixture
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+NetworkNamespacePath=/proc/$$/ns/net
+ExecStart=/usr/bin/true
+EOF
+systemctl daemon-reload
+systemctl start "$fixture"
+ip route add default dev wired
+systemd-run --wait --pipe --collect --quiet -p "NetworkNamespacePath=/proc/$$/ns/net" \
+    -p ProtectSystem=strict -p ProtectHome=yes -p NoNewPrivileges=yes -p ReadWritePaths=/run/avm \
+    /usr/bin/python3 -I - "$fixture" "$(readlink /proc/self/ns/net)" <<'PY'
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec,spec_from_loader
+from pathlib import Path
+import os,sys,tempfile,time
+assert os.readlink('/proc/self/ns/net')==sys.argv[2]
+sys.path.insert(0,'/usr/lib/avm')
+import cli_trust
+cli_trust.CLI='/usr/bin/true'
+loader=SourceFileLoader('backend','/usr/lib/avm/backend')
+b=module_from_spec(spec_from_loader('backend',loader))
+loader.exec_module(b)
+b.UNIT=sys.argv[1]
+assert b.UNIT.startswith('avm-recovery-')
+b.ENV['XTABLES_LOCKFILE']=str(b.RUNTIME/'verify.lock')
+def identity():
+    return b.run('systemctl','show','-p','InvocationID','--value',b.UNIT)
+with tempfile.TemporaryDirectory(dir=b.RUNTIME) as root:
+    b.ROOT=Path(root)
+    (b.ROOT/'city').write_text('Toronto')
+    for name in ('lock','command.lock'):
+        (b.ROOT/name).touch()
+    assert b.armed() and b.guarded() and b.uplinks()
+    before=identity()
+    assert before and b.recovery_health(False) is False
+    b.set_recovery(True)
+    stamp=(b.RUNTIME/'reconnect').stat().st_mtime_ns
+    plan=b.recovery.Retry()
+    b.retry_tunnel(plan,stamp)
+    assert identity()==before
+    time.sleep(10.1)
+    b.retry_tunnel(plan,stamp)
+    for _ in range(50):
+        if identity() not in ('',before) and b.run('systemctl','is-active',b.UNIT,check=False)=='active':
+            break
+        time.sleep(.1)
+    else:
+        raise AssertionError('No restart after simulated tunnel loss')
+    assert plan.attempts==1 and b.armed() and b.guarded()
+    b.set_recovery(False)
+print('Protected recovery restarted the isolated test unit and retained both filters')
+PY
+ip route del default dev wired
+systemctl stop "$fixture"
+rm "/run/systemd/system/$fixture"
+systemctl daemon-reload
+traffic after-retry deny allow
 probe 192.168.50.2
 for address in 192.0.2.2 2001:db8::2; do
     if probe "$address"; then echo "Unexpected direct route to $address"; exit 1; fi

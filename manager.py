@@ -49,6 +49,7 @@ import updates
 import upgrade
 import os
 import tempfile
+import recovery
 import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
@@ -144,6 +145,7 @@ class Window(Gtk.ApplicationWindow):
         self.add(self.stack)
         self.stack.show()
         self.info={}
+        self.alerts=recovery.Alerts()
         self.last_command=0
         self.busy=False
         self.auto='--login' in sys.argv
@@ -281,7 +283,6 @@ class Window(Gtk.ApplicationWindow):
         self.update.set_no_show_all(True)
         self.schedule=None if smoke else updates.ReleaseSchedule()
         self.available=''
-        self.upgrading=False
         self.offer=Gtk.Button()
         dialogs.hint(self.offer, 'Review the manager update before installing it.')
         self.offer.set_no_show_all(True)
@@ -601,7 +602,7 @@ class Window(Gtk.ApplicationWindow):
         if self.busy or self.checking_release or not self.available:
             return
         self.present()
-        self.busy=self.upgrading=True
+        self.busy=True
         self.panel.set_sensitive(False)
         self.tray_offer.set_sensitive(False)
         self.quit_item.set_sensitive(False)
@@ -659,7 +660,7 @@ class Window(Gtk.ApplicationWindow):
             self.end_upgrade('Update installed. Quit the interface and reopen VPN Manager.')
 
     def end_upgrade(self,error=None):
-        self.busy=self.upgrading=False
+        self.busy=False
         self.panel.set_sensitive(True)
         self.tray_offer.set_sensitive(True)
         self.quit_item.set_sensitive(True)
@@ -1053,9 +1054,18 @@ class Window(Gtk.ApplicationWindow):
             self.watch_input=None
         GLib.idle_add(self.show_state,dict(mode='error',error='Monitoring stopped. Reopen the app to retry.'))
 
+    def notify_connection(self,title,body):
+        notice=Gio.Notification.new(title)
+        notice.set_body(body)
+        self.get_application().send_notification('vpn-health',notice)
+
     def show_state(self,info):
         if self.busy or info.get('started',self.last_command)<self.last_command:
             return
+        if 'started' in info or info.get('mode') in ('online','offline'):
+            notice=self.alerts.update(info)
+            if notice and 'started' in info:
+                self.notify_connection(*notice)
         if info['mode'] in ('login','install','external') and self.info.get('mode')!=info['mode']:
             self.profiles.reset()
         self.info=info.copy()
@@ -1269,6 +1279,8 @@ class Window(Gtk.ApplicationWindow):
                 self.show_state(dict(mode='error',error='Check firewall status before browsing.'))
             dialogs.run(dialogs.message(self,'VPN operation failed',error,error=True))
         else:
+            if action in ('off','guard','on','autoconnect'):
+                self.alerts=recovery.Alerts()
             self.show_state(info)
             if action in ('off','login'):
                 self.refresh_catalog()
