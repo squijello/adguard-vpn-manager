@@ -11,5 +11,5 @@ WorkingDirectory=/var/lib/avm
 Environment=HOME=/var/lib/avm XDG_DATA_HOME=/var/lib/avm/.local/share
 ExecStart=/usr/lib/avm/backend launch
 ExecStop=/usr/lib/avm/backend stop
-TimeoutStartSec=50
+TimeoutStartSec=100
 TimeoutStopSec=20

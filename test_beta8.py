@@ -84,7 +84,7 @@ class LiveMetadata(unittest.TestCase):
     def test_share_with_standalone_status(self):
         self.assertEqual(b.inspect()['metadata'],'unconfirmed')
         self.assertEqual(b.lookup_city(self.key),'MONTREAL')
-        self.assertEqual(b.inspect(),dict(mode='online',city='MONTREAL',ip='192.0.2.8',update=''))
+        self.assertEqual(b.inspect(),dict(mode='online',city='MONTREAL',ip='192.0.2.8',update='',tunnel=['3','start']))
         self.assertEqual(b.lookup_city(self.key),'MONTREAL')
         self.cli.assert_called_once_with(timeout=45)
         self.assertEqual(self.probe.call_count,2)

@@ -31,6 +31,19 @@ class Timing(unittest.TestCase):
             self.assertEqual(plan.next_try,15+seconds)
             self.assertFalse(plan.check_path)
 
+    def test_steady_network_stall(self):
+        plan=Retry()
+        for now in range(0,120,5):
+            self.assertTrue(plan.sample(now,['wired']))
+            self.assertFalse(plan.check_path)
+            self.assertFalse(plan.due(now,True))
+        for now in (120,125,130):
+            self.assertTrue(plan.sample(now,['wired']))
+            self.assertTrue(plan.check_path)
+            self.assertEqual(plan.due(now,False),now==130)
+        plan.requested(130)
+        self.assertFalse(plan.sample(150,['wired']))
+
     def test_notifications(self):
         alerts=Alerts()
         online=dict(mode='online',guard=True)
@@ -67,6 +80,22 @@ class Restart(unittest.TestCase):
     def tick(self,now):
         with patch.object(b.time,'clock_gettime',return_value=now):
             b.retry_tunnel(self.plan,self.stamp)
+
+    def test_recovery_launch_stops_on_profile_mismatch(self):
+        with patch.object(b,'secure_profile'),patch.object(b.os,'execve') as execute, \
+                patch.object(b,'verify_profile',side_effect=RuntimeError('mismatch')):
+            with self.assertRaisesRegex(RuntimeError,'mismatch'):
+                b.launch()
+            execute.assert_not_called()
+            self.assertTrue(b.armed())
+
+    def test_recovery_launch_rechecks_guard(self):
+        with patch.object(b,'secure_profile'),patch.object(b.os,'execve') as execute,patch.object(b,'verify_profile') as verify:
+            self.guard.side_effect=[True,False]
+            with self.assertRaises(RuntimeError):
+                b.launch()
+            verify.assert_called_once()
+            execute.assert_not_called()
 
     def test_delayed_protected_restart(self):
         self.tick(0)
@@ -133,10 +162,17 @@ class Restart(unittest.TestCase):
 
 class Health(unittest.TestCase):
     def test_only_probe_after_change(self):
-        with patch.object(b.Path,'exists',return_value=True),patch.object(b,'tunnel_key',return_value=('1','2')),patch.object(b,'routed',return_value=True),patch.object(b,'public_ip',side_effect=RuntimeError) as probe:
+        with patch.object(b,'run',side_effect=RuntimeError),patch.object(b.Path,'exists',return_value=True),patch.object(b,'tunnel_key',return_value=('1','2')),patch.object(b,'routed',return_value=True),patch.object(b,'public_ip',side_effect=RuntimeError) as probe:
             self.assertTrue(b.recovery_health(False))
             probe.assert_not_called()
             self.assertFalse(b.recovery_health(True))
+
+    def test_provider_outage_alone_does_not_restart(self):
+        with patch.object(b.Path,'exists',return_value=True),patch.object(b,'tunnel_key',return_value=('1','2')), \
+                patch.object(b,'routed',return_value=True),patch.object(b,'public_ip',side_effect=RuntimeError),patch.object(b,'run') as backup:
+            self.assertTrue(b.recovery_health(True))
+            self.assertEqual(backup.call_args.args[2:4],('--interface','tun0'))
+            backup.assert_called_once()
 
     def test_service_ownership(self):
         with patch.object(b.Path,'exists',return_value=False),patch.object(b,'run') as run:

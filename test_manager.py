@@ -53,7 +53,7 @@ class TestManager(unittest.TestCase):
             b.cli_status()
 
     @patch.object(b.Path,'exists',return_value=False)
-    @patch.object(b.Path,'write_text')
+    @patch.object(b,'save_city')
     @patch.object(b,'guard')
     @patch.object(b,'run',side_effect=['',RuntimeError('no connection')])
     @patch.object(b,'configure_profile')
@@ -143,7 +143,9 @@ class TestManager(unittest.TestCase):
     @patch.object(b,'inspect',return_value={'mode':'online'})
     @patch.object(b.Path,'exists',return_value=True)
     @patch.object(b,'run',side_effect=['table inet avm_guard',GUARD_JSON,GUARD_TEXT,'active'])
-    def test_owned_tunnel(self,run,exists,inspect):
+    @patch.object(b,'armed',return_value=True)
+    @patch.object(b,'secondary',return_value=True)
+    def test_owned_tunnel(self,secondary,armed,run,exists,inspect):
         with patch.object(b,'guard_options',return_value=OPTIONS),patch.object(b,'reference_table',return_value=GUARD_TEXT):
             self.assertEqual(b.snapshot(),dict(mode='online',guard=True,**OPTIONS))
         inspect.assert_called_once()
@@ -348,6 +350,14 @@ class TestCityRefresh(unittest.TestCase):
         self.assertEqual(self.finish()['metadata'],'unconfirmed')
 
 class BetaChecks(unittest.TestCase):
+    def test_primary_alone_is_not_full_protection(self):
+        with patch.object(b,'armed',return_value=False),patch.object(b,'guard_options',return_value=OPTIONS), \
+                patch.object(b,'reference_table',return_value=GUARD_TEXT),patch.object(b,'run',side_effect=[GUARD_JSON,GUARD_TEXT]):
+            info={}
+            self.assertFalse(b.guard_status(info,['table '+b.TABLE]))
+            self.assertTrue(info['guard_unverified'])
+
+
     @patch.object(b,'guard_options',return_value=OPTIONS)
     @patch.object(b,'reference_table',return_value=GUARD_TEXT)
     @patch.object(b,'run')
@@ -356,7 +366,7 @@ class BetaChecks(unittest.TestCase):
         for change in ({},{'policy':'accept'},{'hook':'input'},{'name':'other'}):
             data=dict(nftables=[{'chain':dict(CHAIN,**change)},MARKER])
             run.side_effect=[b.json.dumps(data),GUARD_TEXT]
-            self.assertEqual(b.guarded(tables),not change)
+            self.assertEqual(b.guarded(tables,primary_only=True),not change)
         for data in ([{'table':{}}],[{'chain':CHAIN}]):
             run.side_effect=[b.json.dumps(dict(nftables=data))]
             self.assertFalse(b.guarded(tables))

@@ -88,7 +88,7 @@ iptables-legacy -N AVM_TEST_FOREIGN
 ip6tables-legacy -N AVM_TEST_FOREIGN
 traffic baseline allow allow
 python3 -c "import backend as b; b.save_guard_options('on','auto'); print(b.rules(''))" | nft -f -
-python3 -c 'import backend as b; assert b.guarded(); b.adopt_guard(); assert b.armed() and b.guarded()'
+python3 -c 'import backend as b; assert not b.guarded() and b.guarded(primary_only=True); b.adopt_guard(); assert b.armed() and b.guarded()'
 nft add rule inet avm_guard output ip daddr 192.0.2.2 accept
 python3 -c 'import backend as b; assert not b.guarded(refresh=True)'
 python3 -c 'import backend as b; b.guard(True)'
@@ -96,6 +96,15 @@ nft flush chain inet avm_guard output
 python3 -c 'import backend as b; assert not b.guarded()'
 python3 -c 'import backend as b; b.guard(True)'
 echo 'Extra accept and missing rules rejected'
+# Model loss of owned secondary chains in this isolated namespace.
+python3 - <<'PY'
+import backend as b
+marker=b.RUNTIME/'route.armed'
+b.route_guard.remove(b.run,marker)
+marker.touch(mode=0o600)
+assert not b.guarded() and b.guarded(primary_only=True)
+PY
+traffic secondary-absent deny allow
 # Exercise the installed watchdog in this private namespace only.
 mkdir -p /run/systemd/system/avm-guard.service.d
 printf '[Service]\nNetworkNamespacePath=/proc/%s/ns/net\n' "$$" >/run/systemd/system/avm-guard.service.d/test.conf
@@ -103,6 +112,12 @@ systemctl daemon-reload
 systemctl start avm-guard.service
 watcher=$(systemctl show -p MainPID --value avm-guard.service)
 test "$(readlink /proc/$watcher/ns/net)" = "$(readlink /proc/self/ns/net)"
+for attempt in {1..50}; do
+    python3 -c 'import backend as b,sys; sys.exit(not b.guarded())' && break
+    sleep .2
+done
+python3 -c 'import backend as b; assert b.guarded()'
+echo 'Watchdog restored missing secondary protection'
 # Prove enforcement with the primary deliberately absent and recovery paused.
 sleep 1
 kill -STOP "$watcher"

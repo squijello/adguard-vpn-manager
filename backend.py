@@ -226,9 +226,9 @@ def canonical_table(text):
     return text.replace('oifname { "tun0", "lo" }','oifname { "lo", "tun0" }')
 
 
-def secondary(lan,group,inode,apply=False):
+def secondary(lan,group,inode,apply=False,repair=False):
     clients=tuple(int(uid) for uid in re.findall(r'\d+',dhcp_clients()))
-    return route_guard.check(run,lan,group,inode,clients,RUNTIME/'route.armed',apply=apply)
+    return route_guard.check(run,lan,group,inode,clients,RUNTIME/'route.armed',apply=apply,repair=repair)
 
 
 def apply_secondary(options):
@@ -255,7 +255,7 @@ def guarded(tables=None,network=None,refresh=False,primary_only=False):
         live=run('nft','-nn','list','table','inet','avm_guard')
         if not expected or canonical_table(live)!=canonical_table(expected):
             return False
-        if not primary_only and armed() and not secondary(options['lan'],group,inode):
+        if not primary_only and (not armed() or not secondary(options['lan'],group,inode)):
             return False
     except (OSError,RuntimeError,ValueError,KeyError,TypeError,AttributeError,sp.SubprocessError):
         return False
@@ -287,6 +287,9 @@ def host_network():
 
 
 def arm(restart=False):
+    # Bind only the standard xtables lock into the watchdog's read-only filesystem.
+    if host_network() and RUNTIME==Path('/run/avm'):
+        os.close(os.open('/run/xtables.lock',os.O_CREAT|os.O_RDONLY|os.O_NOFOLLOW,0o600))
     (RUNTIME/'guard.armed').touch(mode=0o600)
     if host_network():
         run('systemctl','restart' if restart else 'start',GUARD_SERVICE)
@@ -333,8 +336,7 @@ def guard(enable,lan='on',ts='auto'):
             if not guarded():
                 raise RuntimeError('Route protection unverified. Connection cancelled.')
         else:
-            if armed():
-                route_guard.remove(run,RUNTIME/'route.armed')
+            route_guard.remove(run,RUNTIME/'route.armed')
             if old:
                 run('nft','-f','-',data=old)
             set_recovery(False)
@@ -388,7 +390,12 @@ def recovery_health(check_path):
         try:
             public_ip()
         except (OSError,ValueError,RuntimeError,sp.SubprocessError):
-            return False
+            # A provider outage alone must not restart a functional tunnel.
+            try:
+                run('curl','-q','--interface','tun0','-4','-sS','--head',
+                    '--max-time','6','--output','/dev/null','https://github.com/')
+            except (OSError,RuntimeError,sp.SubprocessError):
+                return False
     return True
 
 
@@ -398,7 +405,10 @@ def retry_tunnel(plan,stamp):
     if not plan.sample(now,uplinks()):
         return
     healthy=recovery_health(plan.check_path)
-    if healthy is None or not plan.due(now,healthy):
+    if healthy is None:
+        plan.failed_since=None
+        return
+    if not plan.due(now,healthy):
         return
     with (ROOT/'lock').open('rb') as lock, (ROOT/'command.lock').open('rb') as command:
         if not try_lock(lock) or not try_lock(command):
@@ -438,13 +448,30 @@ def recovery_loop():
             continue
 
 
+def repair_secondary():
+    with guard_lock():
+        if not armed() or not (RUNTIME/'route.armed').is_file():
+            return
+        options=guard_options()
+        group,inode=tailscale_service() if options['tailscale']=='auto' else ('',0)
+        if not guarded(primary_only=True):
+            return
+        if not secondary(options['lan'],group,inode,repair=True):
+            raise RuntimeError('Secondary rules changed. Check protection.')
+
+
 def guard_watch():
     if host_network():
         threading.Thread(target=recovery_loop,daemon=True).start()
     events=guard_events.Events()
+    next_check=0
     while True:
         try:
             recover_guard()
+            now=time.clock_gettime(time.CLOCK_BOOTTIME)
+            if now>=next_check:
+                next_check=now+15
+                repair_secondary()
         except (OSError,ValueError,RuntimeError,TypeError,sp.SubprocessError):
             print('Firewall recovery failed. Check VPN Manager status.',file=sys.stderr,flush=True)
             time.sleep(4)
@@ -592,6 +619,14 @@ def prime_status_city():
         return
 
 
+def attach_stats(info,key):
+    try:
+        interface,_,ticks=session(key)
+        info['tunnel']=[interface,ticks]
+    except (OSError,ValueError,IndexError):
+        pass  # Optional statistics never determine connectivity.
+
+
 def inspect(cache=None):
     key=tunnel_key()
     if key is None:
@@ -621,6 +656,7 @@ def inspect(cache=None):
     if tunnel_key()!=key:
         raise TunnelPending('Tunnel changed during verification. Checking again.')
     info=dict(mode='online',city=city,update='',ip=ip)
+    attach_stats(info,key)
     if not city:
         info['metadata']='unconfirmed'
         add_request(info,key)
@@ -650,7 +686,7 @@ def guard_status(network,tables=None,refresh=False):
         tables = run('nft','list','tables').splitlines()
     active = guarded(tables,network,refresh=refresh)
     # Keep the control boolean unchanged, but distinguish a failed check from absence.
-    if not active and (has_guard_table(tables) or armed()):
+    if not active and (has_guard_table(tables) or armed() or (RUNTIME/'route.armed').is_file()):
         network['guard_unverified'] = True
     return active
 
@@ -724,7 +760,7 @@ def stop_for_edit():
 
 def restart_profile(previous):
     require_guard()
-    run('systemctl', 'start', UNIT, timeout=65)
+    run('systemctl', 'start', UNIT, timeout=115)
     verify_connection()
     current = tunnel_key()
     if not current or session(current) == previous:
@@ -973,14 +1009,20 @@ def connect(city, kill, lan='on', ts='auto'):
     tables=run('nft','list','tables').splitlines()
     if 'table inet adguard_killswitch' in tables:
         raise RuntimeError('Existing VPN firewall detected. Stop the legacy VPN first.')
-    if has_guard_table(tables) or armed():
+    if has_guard_table(tables) or armed() or (RUNTIME/'route.armed').is_file():
         raise RuntimeError('Existing kill switch detected. Check firewall status before connecting.')
     if kill:
         guard(True,lan,ts)
     configure_profile()
-    (ROOT/'city').write_text(city+'\n')
+    save_city(city)
     run('systemctl','restart',UNIT,timeout=65)
     return verify_connection()
+
+
+def save_city(city):
+    path=ROOT/'city.tmp'
+    path.write_text(city+'\n')
+    path.replace(ROOT/'city')
 
 
 def switch_location(city,kill,lan,ts):
@@ -1002,15 +1044,27 @@ def switch_location(city,kill,lan,ts):
         raise RuntimeError('Cannot verify the kill switch. Switching cancelled.')
     # Restart invokes the unit stop/start without the ordinary disconnect path,
     # which would open the firewall. Never remove protection on failure.
+    path=ROOT/'city'
+    original=path.read_text().strip() if path.is_file() else None
+    resume=not temporary and (RUNTIME/'reconnect').is_file()
     set_recovery(False)
-    (ROOT/'city').write_text(city+'\n')
-    run('systemctl','restart',UNIT,timeout=85)
-    info=verify_connection()
-    current=tunnel_key()
-    if not current or session(current)==previous:
-        raise RuntimeError('Could not confirm a new VPN session.')
-    if not guarded():
-        raise RuntimeError('Kill switch verification failed after switching.')
+    try:
+        save_city(city)
+        run('systemctl','restart',UNIT,timeout=135)
+        info=verify_connection()
+        current=tunnel_key()
+        if not current or session(current)==previous:
+            raise RuntimeError('Could not confirm a new VPN session.')
+        if not guarded():
+            raise RuntimeError('Kill switch verification failed after switching.')
+    except Exception:
+        if original is None:
+            path.unlink(missing_ok=True)
+        else:
+            save_city(original)
+            if resume and guarded():
+                set_recovery(True)
+        raise
     if temporary and not kill:
         guard(False)
     return info
@@ -1053,6 +1107,18 @@ def location_list():
         except sp.TimeoutExpired:
             raise RuntimeError('Location request timed out. Refresh when disconnected.') from None
         return locations.parse(data)
+
+
+def launch():
+    secure_profile()
+    check_cli()
+    # Recheck in the unit after stopping the old session. The watchdog
+    # cannot write the CLI profile, and must never block Disconnect on a read.
+    if (RUNTIME/'reconnect').is_file():
+        require_guard()
+        verify_profile()
+        require_guard()
+    os.execve(CLI,[CLI,'connect','-4',*destination_args((ROOT/'city').read_text().strip()),'-y'],ENV)
 
 
 def main(action, city='Toronto', switch='on', lan='on', ts='auto'):
@@ -1185,12 +1251,7 @@ def refresh_path(info,cache,pool):
         cache['probe']=pool.submit(public_ip)
     if 'ip' in cache and age<45:
         info.update(mode='online',ip=cache['ip'])
-        try:
-            interface,_,ticks=session(cache['key'])
-            info['tunnel']=[interface,ticks]
-        except (OSError,ValueError,IndexError):
-            # Statistics are optional and never affect the connectivity verdict.
-            pass
+        attach_stats(info,cache['key'])
         refresh_city(info,cache,pool)
         add_request(info,cache['key'])
 
@@ -1206,6 +1267,7 @@ def monitor(lock,pool):
     catalog=None
     quantum=None
     requested=False
+    pending_since=None
     fd=sys.stdin.fileno()
     requests=[fd] if stat.S_ISFIFO(os.fstat(fd).st_mode) else []
     while True:
@@ -1254,7 +1316,16 @@ def monitor(lock,pool):
             return
         # The monitor accepts only fixed, read-only requests.
         # The query rechecks the live firewall and interface after a disconnect.
-        delay=0.5 if 'probe' in cache or catalog is not None or quantum is not None else 8
+        # Keep fast replies responsive without repeating all firewall and
+        # process queries twice per second throughout a slow CLI lookup.
+        if 'probe' in cache or catalog is not None or quantum is not None:
+            now=time.monotonic()
+            if pending_since is None:
+                pending_since=now
+            delay=0.5 if now-pending_since<2 else 2
+        else:
+            pending_since=None
+            delay=8
         if select.select(requests,[],[],delay)[0]:
             command=os.read(fd,1)
             if command==b'L':
@@ -1333,13 +1404,9 @@ if __name__=='__main__':
     try:
         if sys.argv[1:]==['remove-secondary']:
             with guard_lock():
-                if armed():
-                    route_guard.remove(run,RUNTIME/'route.armed')
+                route_guard.remove(run,RUNTIME/'route.armed')
             sys.exit(0)
         if sys.argv[1:]==['guard-watch']:
-            # The sandbox is read-only outside /run/avm. Only legacy rule reads
-            # and disposable namespace comparisons run here, never host writes.
-            ENV['XTABLES_LOCKFILE']=str(RUNTIME/'verify.lock')
             guard_watch()
             sys.exit(0)
         if sys.argv[1:] in (['adopt-guard'],['adopt-session']):
@@ -1354,9 +1421,7 @@ if __name__=='__main__':
             check_cli()
             os.execve(CLI,[CLI,'disconnect'],ENV)
         if sys.argv[1:]==['launch']:
-            secure_profile()
-            check_cli()
-            os.execve(CLI,[CLI,'connect','-4',*destination_args((ROOT/'city').read_text().strip()),'-y'],ENV)
+            launch()
         main(*sys.argv[1:])
     except Exception as exc:
         print(str(exc),file=sys.stderr)

@@ -277,7 +277,22 @@ def smoke(self,app):
                 self.city.emit('activate')
                 assert request.call_count==2
                 self.city.set_text('Toronto')
+                self.saved_city=locations.FASTEST
+                self.city.emit('activate')
+                assert request.call_count==3
+                self.saved_city='Toronto'
             print('Offline selection, online switching and typed city confirmation verified')
+            with patch.object(self,'notify_connection') as notice,patch.object(GLib,'timeout_add') as timer:
+                self.busy=True
+                self.monitor_stopped(True,True)
+                self.busy=False
+                timer.assert_called_once()
+                self.invalidate_monitor()
+                assert self.info['mode']=='error' and self.info['guard'] is None
+                notice.assert_called_once()
+                self.monitor_state(dict(mode='online',guard=True,city='Toronto'))
+                assert self.info['mode']=='online'
+                self.watch_failures=0
             self.destination.set_text('')
             self.finish_setup()
             assert self.stack.get_visible_child_name()=='setup' and not self.navigation.get_visible()

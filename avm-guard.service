@@ -11,4 +11,4 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/run/avm
+ReadWritePaths=/run/avm -/run/xtables.lock

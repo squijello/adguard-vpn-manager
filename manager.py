@@ -190,6 +190,8 @@ class Window(Gtk.ApplicationWindow):
         self.loading=False
         self.pickers=[]
         self.watch_input=None
+        self.monitor_lost=False
+        self.watch_failures=0
         self.startup_refresh=not self.auto and not smoke
         self.catalog_failed=False
         if not smoke:
@@ -794,6 +796,8 @@ class Window(Gtk.ApplicationWindow):
             render()
 
         def choose(_,item):
+            if self.ambiguous_location(item.destination):
+                return
             entry.set_text(item.destination)
             pop.popdown()
             if entry is self.city:
@@ -881,7 +885,7 @@ class Window(Gtk.ApplicationWindow):
             self.catalog=locations.ordered(rows)
             try:
                 self.catalog_file.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-                self.catalog_file.write_text(json.dumps(self.catalog))
+                connection.write_private(self.catalog_file,json.dumps(self.catalog))
             except OSError:
                 print('Could not save VPN locations.',file=sys.stderr)
             for render,_,_ in self.pickers:
@@ -1009,6 +1013,8 @@ class Window(Gtk.ApplicationWindow):
         if enabled and not self.retire.get_active():
             self.notice.set_text('Select the checkbox to disable the old startup job, or quit from the tray to keep your setup.')
             return
+        if self.ambiguous_location(city):
+            return
         if not onboarding.valid_city(city):
             self.notice.set_text('Enter the server city in English, for example Toronto or New York.')
             return
@@ -1047,16 +1053,25 @@ class Window(Gtk.ApplicationWindow):
             self.saved_city=self.city.get_text()
             self.save()
 
+    def ambiguous_location(self,city):
+        if not locations.ambiguous(city,self.catalog):
+            return False
+        dialogs.run(dialogs.message(self,'Choose another city',
+            'This city is listed in multiple countries. AdGuard cannot distinguish these locations by city name.',error=True))
+        return True
+
     def apply_location(self,*_):
         city=self.city.get_text()
         if self.busy or not onboarding.valid_city(city):
             return
         if self.info.get('mode')!='online':
             return
+        if self.ambiguous_location(city):
+            return
         current=self.info.get('city') or self.saved_city
         if city==locations.FASTEST and self.saved_city==city:
             return
-        if city.casefold()==current.casefold():
+        if city.casefold()==current.casefold()==self.saved_city.casefold():
             self.saved_city=city
             self.save()
             return
@@ -1134,6 +1149,8 @@ class Window(Gtk.ApplicationWindow):
             self.save()
 
     def watch(self):
+        received=False
+        cancelled=False
         try:
             with sp.Popen(helper('watch'),stdin=sp.PIPE,stdout=sp.PIPE,text=True) as proc:
                 self.watch_input=proc.stdin
@@ -1146,14 +1163,47 @@ class Window(Gtk.ApplicationWindow):
                     elif 'catalog' in event:
                         GLib.idle_add(self.catalog_done,event['catalog'])
                     elif event.get('mode') in ('online','offline','external','install','login','checking','error'):
-                        GLib.idle_add(self.show_state,event)
+                        received=True
+                        GLib.idle_add(self.monitor_state,event)
                     else:
                         raise ValueError('Unknown monitor state')
+                cancelled=proc.wait() in (126,127)
         except (OSError,ValueError,RecursionError):
             pass
         finally:
             self.watch_input=None
-        GLib.idle_add(self.show_state,dict(mode='error',error='Monitoring stopped. Reopen the app to retry.'))
+        GLib.idle_add(self.monitor_stopped,received,cancelled)
+
+    def monitor_state(self,event):
+        self.monitor_lost=False
+        self.show_state(event)
+
+    def monitor_stopped(self,received,cancelled):
+        self.loading=False
+        self.monitor_lost=True
+        if received:
+            self.notify_connection('VPN monitoring stopped','Connection and firewall status are unconfirmed.')
+        # Never repeat a declined authorization or loop on a broken helper.
+        if received or self.watch_failures:
+            self.watch_failures+=1
+        retry=not cancelled and 0<self.watch_failures<=3
+        if retry:
+            GLib.timeout_add_seconds((3,10,30)[self.watch_failures-1],self.retry_monitor)
+        if self.busy:
+            GLib.timeout_add(250,self.invalidate_monitor)
+        else:
+            self.invalidate_monitor()
+
+    def retry_monitor(self):
+        worker(self.watch)
+        return False
+
+    def invalidate_monitor(self):
+        if self.monitor_lost and self.busy:
+            return True
+        if self.monitor_lost:
+            self.show_state(dict(mode='error'))
+        return False
 
     def notify_connection(self,title,body):
         notice=Gio.Notification.new(title)
@@ -1163,6 +1213,8 @@ class Window(Gtk.ApplicationWindow):
     def show_state(self,info):
         if self.busy or info.get('started',self.last_command)<self.last_command:
             return
+        if self.monitor_lost:
+            info=dict(mode='error',guard=None,error='Monitoring stopped. Reopen the app if monitoring does not resume.')
         if 'started' in info or info.get('mode') in ('online','offline'):
             notice=self.alerts.update(info)
             if notice and 'started' in info:
@@ -1278,6 +1330,8 @@ class Window(Gtk.ApplicationWindow):
 
     def execute(self,action):
         if self.busy:
+            return
+        if action in ('on','autoconnect') and self.ambiguous_location(self.city.get_text()):
             return
         self.profiles.cancel_view()
         self.last_command=time.monotonic_ns()

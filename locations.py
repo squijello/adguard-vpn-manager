@@ -57,5 +57,10 @@ def ranked(rows,stars):
     return sorted(rows,key=lambda row: favourite_id(row[0],row[2]) not in stars) if stars else rows
 
 
+def ambiguous(city,rows):
+    # The CLI accepts a city but cannot disambiguate by country.
+    return len({code for name,_,code,_ in rows if name.casefold()==city.casefold()})>1
+
+
 def favourite_id(city,code):
     return code+':'+city.casefold()

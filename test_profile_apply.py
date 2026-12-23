@@ -57,6 +57,7 @@ class Live(unittest.TestCase):
         self.root=Path(folder.name)
         (self.root/'city').write_text('Toronto\n')
         self.enterContext(patch.object(b,'ROOT',self.root))
+        self.enterContext(patch.object(b,'RUNTIME',self.root))
         self.enterContext(patch.object(b,'session',side_effect=lambda x:x))
         self.key=self.enterContext(patch.object(b,'tunnel_key',side_effect=['old','old','new']))
         self.guard=self.enterContext(patch.object(b,'guard'))

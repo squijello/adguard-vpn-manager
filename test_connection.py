@@ -8,6 +8,13 @@ import locations
 import onboarding
 
 
+class Destination(unittest.TestCase):
+    def test_duplicate_city(self):
+        rows=[['Paris','France','FR',''],['Paris','USA','US','']]
+        self.assertTrue(locations.ambiguous('PARIS',rows))
+        self.assertFalse(locations.ambiguous('Paris',rows[:1]))
+
+
 class Session(unittest.TestCase):
     def setUp(self):
         self.folder=Path(self.enterContext(tempfile.TemporaryDirectory()))

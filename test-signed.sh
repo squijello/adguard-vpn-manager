@@ -31,9 +31,23 @@ echo 'dab3a68595510edeb126aa05a553c76c71e39d3e13e4d84f5ac8366e1c3f05d3  previous
 sudo apt-get update -qq
 sudo apt-get install -y ./previous.deb
 sudo /usr/lib/avm/access allow
-sudo install -d -m 755 /var/lib/avm-test
-sudo install -m 644 staging/usr/lib/avm/{updates.py,upgrade.py,trusted-root.jsonl} /var/lib/avm-test/
-sudo /usr/bin/python3 -I /var/lib/avm-test/upgrade.py "$version" < transfer
+# Run the installed stable verifier with its own trust roots and permissions.
+read -r digest previous < <(tail -1 tests/upgrades.sha256)
+stable=${previous#*_}
+stable=${stable%_all.deb}
+curl -fsSL --retry 2 --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v$stable/$previous" -o "$previous"
+echo "$digest  $previous" | sha256sum -c -
+sudo apt-get install -y "./$previous"
+test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = "$stable"
+/usr/bin/python3 -I - <<'PY'
+from pathlib import Path
+import sys,tempfile
+sys.path.insert(0,'/usr/lib/avm')
+import upgrade
+with tempfile.TemporaryDirectory() as folder, open('transfer','rb') as stream:
+    upgrade.verify(Path(folder),Path('VERSION').read_text().strip(),upgrade.receive(stream))
+PY
+sudo /usr/bin/python3 -I /usr/lib/avm/upgrade.py "$version" < transfer
 test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = "$version"
 sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
-echo "Verified signed in-place upgrade to $version"
+echo "Verified signed upgrade using installed $stable updater to $version"

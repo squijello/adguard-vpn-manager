@@ -81,7 +81,9 @@ def reference(run, tool, lines):
     return expected
 
 
-def check(run,lan,group,inode,clients,marker,*,apply=False):
+def check(run,lan,group,inode,clients,marker,*,apply=False,repair=False):
+    if repair and not marker.is_file():
+        return False
     plans=[]
     for ip6,tool in enumerate(TOOLS):
         lines=policy(ip6,lan,group,inode,clients)
@@ -90,7 +92,11 @@ def check(run,lan,group,inode,clients,marker,*,apply=False):
         if current is not None and not marker.is_file():
             raise RuntimeError('Route guard chain name already in use.')
         if current!=expected:
-            if not apply:
+            # Only recreate a wholly absent, previously owned chain. Never
+            # replace or reorder a modified chain during automatic recovery.
+            if repair and current is not None:
+                return False
+            if not (apply or repair):
                 return False
             plans.append((tool,transaction(lines,current is not None),expected))
     if apply and plans:

@@ -42,6 +42,25 @@ class Routes(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.policy(0,'on','bad\nCOMMIT',3,(0,))
 
+    def test_repair_absent_only(self):
+        marker=Mock()
+        marker.is_file.return_value=True
+        expected=(0,('expected',))
+        run=Mock()
+        with patch.object(r,'reference',return_value=expected),patch.object(r,'state',side_effect=[None,expected,expected]):
+            self.assertTrue(r.check(run,'off','',0,(0,),marker,repair=True))
+            writes=[c for c in run.call_args_list if c.args[0].endswith('-restore')]
+            self.assertEqual(len(writes),1)
+            self.assertIn('-N '+r.CHAIN,writes[0].kwargs['data'])
+        run.reset_mock()
+        with patch.object(r,'reference',return_value=expected),patch.object(r,'state',side_effect=[None,(1,('different',))]):
+            self.assertFalse(r.check(run,'off','',0,(0,),marker,repair=True))
+            self.assertFalse(any(c.args[0].endswith('-restore') for c in run.call_args_list))
+        marker.is_file.return_value=False
+        run.reset_mock()
+        self.assertFalse(r.check(run,'off','',0,(0,),marker,repair=True))
+        run.assert_not_called()
+
     def test_foreign_chain(self):
         with self.assertRaises(RuntimeError):
             r.state('-N '+r.CHAIN)
