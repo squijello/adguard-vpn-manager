@@ -1,6 +1,56 @@
 """Shared GTK 3 dialogs. Remote content is always plain text."""
+import os
 from gi.repository import Gtk, Pango
 import updates
+
+
+# Hush Home.java uses selected and accent for the active Day and Night action.
+def accent(control):
+    context = control.get_style_context()
+    if isinstance(control, Gtk.Button):
+        context.add_class('suggested-action')
+    provider = Gtk.CssProvider()
+    context.add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    current = None
+
+    def refresh(widget):
+        nonlocal current
+        settings = widget.get_settings()
+        theme = os.getenv('GTK_THEME') or settings.get_property('gtk-theme-name')
+        found, background = context.lookup_color('theme_bg_color')
+        dark = (background.red + background.green + background.blue < 1.5 if found
+                else settings.get_property('gtk-application-prefer-dark-theme'))
+        palette = ('#10383f', '#42f3ff') if dark else ('#b7f4f7', '#006875')
+        if 'highcontrast' in theme.lower().replace('-', ''):
+            palette = ()
+        if palette == current:
+            return
+        current = palette
+        if not palette:
+            provider.load_from_data(b'')
+            return
+        fill, ink = palette
+        selector = 'switch:checked' if isinstance(widget, Gtk.Switch) else 'button.suggested-action'
+        provider.load_from_data(f"""
+            {selector}:not(:disabled):not(:backdrop) {{
+                background-image: none;
+                background-color: {fill};
+                border-color: {ink};
+                color: {ink};
+                text-shadow: none;
+                outline-color: {ink};
+            }}
+            {selector}:hover:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.05); }}
+            {selector}:active:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.10); }}
+            switch:checked:not(:disabled):not(:backdrop) slider {{
+                background-image: none;
+                background-color: {ink};
+                border-color: {ink};
+            }}
+        """.encode())
+
+    control.connect('style-updated', refresh)
+    refresh(control)
 
 
 def hint(widget, text, disabled='Wait for the current operation to finish.'):
@@ -56,7 +106,10 @@ def message(parent, title, detail, *, action=None, warning=False, error=False, d
             'Update': 'Update the shared AdGuard VPN command-line client.',
             'Verify': 'Check the AdGuard signature before securing the installation.',
         }.get(action, 'Confirm this action.'))
-        primary.get_style_context().add_class('destructive-action' if destructive else 'suggested-action')
+        if destructive or warning or error or action == 'Sign out':
+            primary.get_style_context().add_class('destructive-action' if destructive else 'suggested-action')
+        else:
+            accent(primary)
         dialog.set_default_response(Gtk.ResponseType.CANCEL)
     else:
         dialog.add_button('Close', Gtk.ResponseType.CLOSE).set_tooltip_text('Dismiss this message.')
@@ -139,6 +192,6 @@ def update(parent, installed, target, notes):
                    'Administrator approval is required. Only the interface restarts.'))
     install = dialog.add_button('Update', Gtk.ResponseType.OK)
     install.set_tooltip_text('Verify and install the manager update, then restart the interface.')
-    install.get_style_context().add_class('suggested-action')
+    accent(install)
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
     return dialog

@@ -91,7 +91,7 @@ def worker(fn,*args):
 
 
 def primary_action(button):
-    button.get_style_context().add_class('suggested-action')
+    dialogs.accent(button)
     style=Gtk.CssProvider()
     style.load_from_data(b'button { border-radius: 24px; font-weight: 600; }')
     button.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -1097,6 +1097,8 @@ class Window(Gtk.ApplicationWindow):
             control.bind_property('tooltip-text',caption,'tooltip-text',GObject.BindingFlags.SYNC_CREATE)
         row.pack_start(caption,True,True,0)
         row.add(control)
+        if isinstance(control,Gtk.Switch):
+            dialogs.accent(control)
         if isinstance(control,(Gtk.Switch,Gtk.ComboBox)):
             control.get_accessible().set_name(label)
         parent.add(row)
