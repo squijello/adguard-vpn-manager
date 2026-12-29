@@ -1337,7 +1337,7 @@ class Window(Gtk.ApplicationWindow):
         self.title_label.set_markup(f'<span size="x-large" weight="semibold">{title}</span>')
         self.detail.set_tooltip_text('Requested location. Waiting for AdGuard to confirm.'
             if online and not info.get('city') and info.get('requested_location') else None)
-        self.detail.set_text(detail)
+        self.detail.set_text('Connected · '+detail if online and info.get('site_mode') else detail)
         self.icon.get_accessible().set_name(title)
         if online and guard is True and info.get('site_mode')=='general':
             status_icon=APP_ID+('-acknowledged' if info.get('bypass_acknowledged') is True else '-bypass')

@@ -52,6 +52,8 @@ def capture(window,app):
             snap('disconnected')
             window.show_page(True)
             window.show_quantum('on')
+            window.navigation.grab_focus()
+            window.city.select_region(0,0)
             snap('settings')
             window.catalog=[['Toronto','Canada','CA','12 ms'],['Montreal','Canada','CA','19 ms'],
                             ['New York','United States','US','26 ms'],['Vancouver','Canada','CA','42 ms']]
