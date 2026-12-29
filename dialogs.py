@@ -20,7 +20,7 @@ def label(text, *, heading=False, width=52):
     widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
     if heading:
         attrs = Pango.AttrList()
-        attrs.insert(Pango.attr_weight_new(Pango.Weight.BOLD))
+        attrs.insert(Pango.attr_weight_new(Pango.Weight.SEMIBOLD))
         widget.set_attributes(attrs)
     return widget
 
@@ -68,8 +68,8 @@ def sheet(parent, title):
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True, destroy_with_parent=True)
     dialog.set_default_size(470, -1)
     body = dialog.get_content_area()
-    body.set_border_width(16)
-    body.set_spacing(14)
+    body.set_border_width(20)
+    body.set_spacing(16)
     dialog.add_button('Cancel', Gtk.ResponseType.CANCEL).set_tooltip_text('Return without making changes.')
     return dialog, body
 

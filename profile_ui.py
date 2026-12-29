@@ -24,12 +24,12 @@ class Editor(Gtk.Dialog):
         self.save.get_style_context().add_class('suggested-action')
         self.set_default_response(Gtk.ResponseType.CANCEL)
         box = self.get_content_area()
-        box.set_border_width(14)
+        box.set_border_width(16)
         box.set_spacing(10)
         pages = Gtk.Notebook()
         box.add(pages)
         def page(title):
-            child = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, border_width=12)
+            child = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=14)
             tab = Gtk.Label(label=title)
             tab.set_tooltip_text('Choose how to resolve domain names.' if title == 'DNS' else
                                  'Choose which sites use or bypass the VPN.')
