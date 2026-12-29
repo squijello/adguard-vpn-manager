@@ -319,7 +319,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.7.2'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.7.3'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -352,7 +352,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.7.2
+          test "$tag" = v1.7.3
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft

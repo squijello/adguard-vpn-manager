@@ -55,7 +55,7 @@ import onboarding
 import cli_trust
 gi.require_version('Gtk','3.0')
 gi.require_version('Gdk','3.0')
-from gi.repository import Gdk, Pango, GObject
+from gi.repository import Gdk, GdkPixbuf, Pango, GObject
 gi.require_version('AyatanaAppIndicator3','0.1')
 from gi.repository import Gtk, GLib, Gio, AyatanaAppIndicator3 as Tray
 import dialogs
@@ -90,17 +90,56 @@ def worker(fn,*args):
     threading.Thread(target=fn,args=args,daemon=True).start()
 
 
+def primary_action(button):
+    button.get_style_context().add_class('suggested-action')
+    style=Gtk.CssProvider()
+    style.load_from_data(b'button { border-radius: 24px; font-weight: 600; }')
+    button.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+class Shield(Gtk.Overlay):
+    """Decorate the native status icon without changing its meaning or tray asset."""
+    def __init__(self,icon):
+        super().__init__()
+        self.icon=icon
+        self.art=Gtk.Image()
+        self.add(self.art)
+        self.add_overlay(icon)
+        self.paint=None
+        self.height=156
+        self.source=(Path(updates.__file__).parent/'orbit.svg').read_bytes()
+        icon.connect('notify::icon-name',self.redraw)
+        self.connect('style-updated',self.redraw)
+
+    def redraw(self,*_):
+        fg=self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+        dark=fg.red+fg.green+fg.blue>1.5
+        suffix=self.icon.get_icon_name()[0][len(APP_ID):]
+        palettes={'-offline':('#526780','#adc3dd'),'-alert':('#a04c08','#ffbd60'),
+                  '-bypass':('#205abc','#7ebaff')}
+        colour=palettes.get(suffix,('#007680','#39e5eb'))[dark]
+        if self.paint==(colour,self.height):
+            return
+        self.paint=colour,self.height
+        loader=GdkPixbuf.PixbufLoader.new_with_type('svg')
+        loader.set_size(round(292*self.height/156),self.height)
+        loader.write(self.source.replace(b'#00848d',colour.encode()))
+        loader.close()
+        self.art.set_from_pixbuf(loader.get_pixbuf())
+
+
 class NavigationRow(Gtk.Button):
-    def __init__(self, text):
+    def __init__(self, text, icon):
         super().__init__(relief=Gtk.ReliefStyle.NONE)
         style=Gtk.CssProvider()
         style.load_from_data(b'button { min-height: 36px; padding: 0; border-width: 0; }')
         self.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        row=Gtk.Box(spacing=6)
+        row=Gtk.Box(spacing=10)
+        row.add(Gtk.Image.new_from_icon_name(icon,Gtk.IconSize.MENU))
         self.caption=Gtk.Label(xalign=0)
         self.set_label(text)
         row.pack_start(self.caption,True,True,0)
-        chevron=Gtk.Label(label='<span size="x-large">›</span>',use_markup=True,margin_end=5)
+        chevron=Gtk.Image.new_from_icon_name('go-next-symbolic',Gtk.IconSize.MENU)
         chevron.set_opacity(0.65)
         row.add(chevron)
         self.add(row)
@@ -151,9 +190,10 @@ class Window(Gtk.ApplicationWindow):
         smoke='--smoke' in sys.argv
         prefs={'city':'Toronto','guard':True} if smoke else onboarding.preferences(PREFS,AUTO)
         self.icon=Gtk.Image.new_from_icon_name(APP_ID+'-offline',Gtk.IconSize.DIALOG)
-        self.icon.set_pixel_size(60)
+        self.icon.set_pixel_size(54)
+        self.shield=Shield(self.icon)
         self.indicator=Gtk.Stack()
-        self.indicator.add_named(self.icon,'shield')
+        self.indicator.add_named(self.shield,'shield')
         self.spinner=Gtk.Spinner(width_request=38,height_request=38,
                                  halign=Gtk.Align.CENTER,valign=Gtk.Align.CENTER)
         self.indicator.add_named(self.spinner,'progress')
@@ -164,11 +204,14 @@ class Window(Gtk.ApplicationWindow):
         self.detail.set_size_request(-1,self.detail.create_pango_layout('Ag\nAg').get_pixel_size()[1])
         self.primary=Gtk.Button(label='Check status',height_request=44)
         self.primary.set_sensitive(False)
-        self.primary.get_style_context().add_class('suggested-action')
+        primary_action(self.primary)
         self.primary.connect('clicked',self.primary_clicked)
         self.action='status'
         self.primary.set_tooltip_text('Waiting for the VPN status.')
-        for widget in [self.indicator,self.title_label,self.detail,self.primary,Gtk.Separator()]:
+        status=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=5)
+        status.add(self.title_label)
+        status.add(self.detail)
+        for widget in [self.indicator,status,self.primary,Gtk.Separator()]:
             self.summary.pack_start(widget,False,False,0)
         self.prefer_guard=prefs.get('guard',True)
         self.kill=Gtk.Switch(active=False,sensitive=False)
@@ -212,6 +255,7 @@ class Window(Gtk.ApplicationWindow):
         dialogs.hint(self.city, 'Choose a location or type a city and press Enter. Switching reconnects the VPN.',
                      'Wait for a stable VPN connection or disconnect before choosing a location.')
         self.city.bind_property('tooltip-text',self.location_label,'tooltip-text',GObject.BindingFlags.SYNC_CREATE)
+        self.city.get_accessible().set_name('VPN location')
         self.city_signal=self.city.connect('changed',self.city_changed)
         self.quantum=Gtk.Switch(sensitive=False)
         self.quantum_value=None
@@ -238,22 +282,22 @@ class Window(Gtk.ApplicationWindow):
         self.tail_signal=self.tail.connect('changed',self.change_network)
         box.add(Gtk.Separator(margin_top=12,margin_bottom=6))
         import profile_ui
-        self.profile_button=NavigationRow('DNS and website exclusions')
+        self.profile_button=NavigationRow('DNS and website exclusions','network-workgroup-symbolic')
         dialogs.hint(self.profile_button, 'Choose a DNS provider and decide which websites use the VPN.',
                      'Wait while the manager reads your settings.')
         self.profiles=profile_ui.Controller(self,helper,worker)
         self.profile_button.connect('clicked',self.profiles.open)
         box.add(self.profile_button)
-        access=NavigationRow('Passwordless controls')
+        access=NavigationRow('Passwordless controls','changes-prevent-symbolic')
         dialogs.hint(access, 'Allow or revoke passwordless VPN controls and access to account and website details.')
         access.connect('clicked',self.manage_access)
         box.add(access)
-        self.details_button=NavigationRow('Connection details')
+        self.details_button=NavigationRow('Connection details','dialog-information-symbolic')
         dialogs.hint(self.details_button,'View the current session or export a private status report.')
         self.details_button.connect('clicked',self.open_details)
         box.add(self.details_button)
         self.build_details()
-        self.account_button=NavigationRow('Account details')
+        self.account_button=NavigationRow('Account details','avatar-default-symbolic')
         self.account_button.connect('clicked',self.open_account)
         self.account_button.set_sensitive(False)
         self.account_button.set_tooltip_text('Waiting for the VPN status.')
@@ -269,7 +313,7 @@ class Window(Gtk.ApplicationWindow):
         box.add(Gtk.Separator(margin_top=6,margin_bottom=16))
         footer=Gtk.Box(spacing=12)
         about=Gtk.Label(label=f'Unofficial client\n{VERSION}',xalign=0)
-        about.set_opacity(0.72)
+        about.set_opacity(0.85)
         footer.pack_start(about,True,True,0)
         self.check_button=Gtk.Button(label='Check for updates')
         self.check_button.set_tooltip_text('Waiting for the VPN status before checking for updates.')
@@ -326,7 +370,10 @@ class Window(Gtk.ApplicationWindow):
             # Leave a gap between the reserved scrollbar and the switches.
             box.set_margin_end(8)
             width+=8+self.settings.get_vscrollbar().get_preferred_width()[1]
-        self.summary.set_spacing(min(26,16+(height-336)//12))
+        self.shield.height=max(86,min(156,height-282))
+        self.icon.set_pixel_size(min(54,self.shield.height//3))
+        self.shield.redraw()
+        self.summary.set_spacing(max(10,min(19,(height-330)//6)))
         self.pages.set_size_request(width,height)
         if smoke:
             from gtk_smoke import smoke as run_smoke
@@ -906,7 +953,7 @@ class Window(Gtk.ApplicationWindow):
         def explain(text):
             page.add(Gtk.Label(label=text,xalign=0,wrap=True,max_width_chars=38))
         heading=Gtk.Label(xalign=0)
-        heading.set_markup('<span size="large" weight="bold">Set up your VPN</span>')
+        heading.set_markup('<span size="x-large" weight="semibold">Set up your VPN</span>')
         page.add(heading)
         self.cli_note=Gtk.Label(xalign=0,wrap=True,max_width_chars=38)
         page.add(self.cli_note)
@@ -933,7 +980,7 @@ class Window(Gtk.ApplicationWindow):
         page.add(self.notice)
         self.next=Gtk.Button(label='Continue',height_request=42)
         self.next.set_tooltip_text('Save these preferences and continue to the connection screen.')
-        self.next.get_style_context().add_class('suggested-action')
+        primary_action(self.next)
         self.next.connect('clicked',self.finish_setup)
         page.add(self.next)
         page.show_all()
@@ -1050,6 +1097,8 @@ class Window(Gtk.ApplicationWindow):
             control.bind_property('tooltip-text',caption,'tooltip-text',GObject.BindingFlags.SYNC_CREATE)
         row.pack_start(caption,True,True,0)
         row.add(control)
+        if isinstance(control,(Gtk.Switch,Gtk.ComboBox)):
+            control.get_accessible().set_name(label)
         parent.add(row)
         return caption
 
@@ -1285,10 +1334,11 @@ class Window(Gtk.ApplicationWindow):
             'install':'Install the AdGuard VPN command-line client on this computer.',
             'status':'Resolve the other VPN or firewall conflict before using these controls.' if mode=='external' else 'Refresh the VPN and firewall status.'
         }[action])
-        self.title_label.set_markup(f'<span size="x-large" weight="bold">{title}</span>')
+        self.title_label.set_markup(f'<span size="x-large" weight="semibold">{title}</span>')
         self.detail.set_tooltip_text('Requested location. Waiting for AdGuard to confirm.'
             if online and not info.get('city') and info.get('requested_location') else None)
-        self.detail.set_text(detail)
+        self.detail.set_text('Connected · '+detail if online and info.get('site_mode') else detail)
+        self.icon.get_accessible().set_name(title)
         if online and guard is True and info.get('site_mode')=='general':
             status_icon=APP_ID+('-acknowledged' if info.get('bypass_acknowledged') is True else '-bypass')
         elif online and guard and not info.get('site_mode'):
@@ -1359,7 +1409,7 @@ class Window(Gtk.ApplicationWindow):
                 widget.set_sensitive(False)
             self.indicator.set_visible_child_name('progress')
             self.spinner.start()
-            self.title_label.set_markup('<span size="x-large" weight="bold">Switching location…</span>')
+            self.title_label.set_markup('<span size="x-large" weight="semibold">Switching location…</span>')
             self.tray.set_icon_full(APP_ID+'-switching','Switching location…')
             self.primary.set_label('Please wait…')
             self.primary.set_tooltip_text('Wait for the VPN to finish switching locations.')

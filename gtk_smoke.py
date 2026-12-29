@@ -379,6 +379,9 @@ def smoke(self,app):
         for control in (self.kill,self.start,self.quantum,self.lan,self.tail):
             caption=control.get_parent().get_children()[0]
             assert caption.get_tooltip_text()==control.get_tooltip_text() and caption.get_tooltip_text()
+            assert control.get_accessible().get_name()==caption.get_text()
+        assert self.city.get_accessible().get_name()=="VPN location"
+        assert self.shield.art.get_pixbuf() is not None
         print('Control, label, connection and website editor tooltips verified')
         assert self.icon.get_icon_name()[0]==APP_ID+'-alert'
         for routing,protected,suffix in [('general',True,'-bypass'),('general',False,'-alert'),
@@ -387,6 +390,8 @@ def smoke(self,app):
             self.show_state(dict(mode='online',city='Toronto',guard=protected,site_mode=routing))
             assert self.tray.get_icon()==self.icon.get_icon_name()[0]==APP_ID+suffix
             assert self.title_label.get_text()==('Site bypass active' if routing=='general' else 'Selective VPN')
+            assert self.icon.get_accessible().get_name()==self.title_label.get_text()
+            assert self.detail.get_text().startswith('Connected · Toronto · Kill switch ')
         for routing,guard,ack,suffix in [('general',True,True,'-acknowledged'),
                 ('general',False,True,'-alert'),('general',None,True,'-alert'),
                 ('general',True,'true','-bypass'),('selective',True,True,'-alert')]:
