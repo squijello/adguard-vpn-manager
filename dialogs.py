@@ -1,4 +1,5 @@
 """Shared GTK 3 dialogs. Remote content is always plain text."""
+import os
 from gi.repository import Gtk, Pango
 import updates
 
@@ -15,7 +16,7 @@ def accent(control):
     def refresh(widget):
         nonlocal current
         settings = widget.get_settings()
-        theme = settings.get_property('gtk-theme-name')
+        theme = os.getenv('GTK_THEME') or settings.get_property('gtk-theme-name')
         found, background = context.lookup_color('theme_bg_color')
         dark = (background.red + background.green + background.blue < 1.5 if found
                 else settings.get_property('gtk-application-prefer-dark-theme'))
@@ -39,8 +40,8 @@ def accent(control):
                 text-shadow: none;
                 outline-color: {ink};
             }}
-            {selector}:hover:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.07); }}
-            {selector}:active:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.13); }}
+            {selector}:hover:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.05); }}
+            {selector}:active:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.10); }}
             switch:checked:not(:disabled):not(:backdrop) slider {{
                 background-image: none;
                 background-color: {ink};
@@ -105,7 +106,7 @@ def message(parent, title, detail, *, action=None, warning=False, error=False, d
             'Update': 'Update the shared AdGuard VPN command-line client.',
             'Verify': 'Check the AdGuard signature before securing the installation.',
         }.get(action, 'Confirm this action.'))
-        if destructive or warning or error:
+        if destructive or warning or error or action == 'Sign out':
             primary.get_style_context().add_class('destructive-action' if destructive else 'suggested-action')
         else:
             accent(primary)

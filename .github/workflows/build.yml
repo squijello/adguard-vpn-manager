@@ -1,8 +1,377 @@
-name: GTK presentation review
-on: [push]
+name: Debian package
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  build:
+    timeout-minutes: 15
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m unittest -v
+          sudo /usr/bin/python3 -I -c "import sys,unittest; sys.path.insert(0,'.'); unittest.main(module='test_security',argv=['test_security','Permissions.test_private_profile'])"
+          bash build.sh
+      - name: Verify independent IPv4 and IPv6 filters
+        run: |
+          sudo systemctl start avm.slice
+          sudo unshare --net python3 - <<'PYTHON'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import backend as b
+          import route_guard as r
+          with TemporaryDirectory() as root:
+              mark=Path(root)/'marker'
+              for lan in ('on','off'):
+                  assert r.check(b.run,lan,'',0,[0],mark,apply=True)
+                  assert r.check(b.run,lan,'',0,[0],mark)
+              r.remove(b.run,mark)
+          PYTHON
+      - name: Test Debian package upgrades
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          if [[ "$GITHUB_EVENT_NAME" = push ]]; then
+            rule="/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+            while read -r digest package; do
+              version=${package#*_}
+              version=${version%_all.deb}
+              curl -fsSL --retry 2 --max-time 45 "https://github.com/squijello/adguard-vpn-manager/releases/download/v$version/$package" -o "$package"
+              echo "$digest  $package" | sha256sum -c -
+              sudo apt-get install -y "./$package" </dev/null
+              case "$version" in
+                1.0.3) sudo /usr/lib/avm/access allow ;;
+                1.0.5) /usr/bin/python3 -I -c 'import sys,runpy; sys.path.insert(0,"/usr/lib/avm"); print(runpy.run_path("/usr/lib/avm/backend")["rules"]("","off","off"))' > previous.nft ;;
+                1.4.2)
+                  sudo install -m 600 /dev/null /var/lib/avm/subscription.json
+                  if sudo grep -Eq 'profile-view|account-view' "$rule"; then exit 1; fi
+                  sudo /usr/lib/avm/access allow
+                  sudo grep -F /usr/lib/avm/account-view "$rule"
+                  sudo sha256sum "$rule" > enrollment.sha256 ;;
+              esac
+            done < tests/upgrades.sha256
+            sudo sha256sum -c enrollment.sha256
+            sudo test ! -e /var/lib/avm/subscription.json
+            /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import upgrade; upgrade.validate_target(open("VERSION").read().strip(),upgrade.installed_version())'
+          fi
+          sudo apt-get install -y weston xvfb xauth iputils-ping ./dist/*.deb
+          if [[ "$GITHUB_EVENT_NAME" = push ]]; then
+            sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+            sudo sha256sum -c enrollment.sha256
+            sudo test ! -e /var/lib/avm/subscription.json
+            echo "Removed legacy subscription cache and preserved account viewing permission"
+            sudo /usr/lib/avm/access revoke
+            test "$(dpkg-query -W -f='${Version}' adguard-vpn-manager)" = "$(cat VERSION)"
+            echo "Upgrade from 1.0.3 through $(cat VERSION) preserved enrollment"
+
+          fi
+      - name: Verify enrollment and network behaviour
+        run: |
+          test "$(sudo stat -c '%a:%U' /var/lib/avm)" = 700:root
+          sudo install -d -m 775 /var/lib/avm/.local/share/adguardvpn-cli
+          sudo install -m 664 /dev/null /var/lib/avm/.local/share/adguardvpn-cli/adguardvpn-cli.conf
+          pkaction --action-id io.github.squijello.avm.view --verbose | grep -F /usr/lib/avm/profile-view
+          pkaction --action-id io.github.squijello.avm.account --verbose | grep -F /usr/lib/avm/account-view
+          if sudo /usr/lib/avm/account-view logout; then exit 1; fi
+          if sudo /usr/lib/avm/profile-view profile-save; then exit 1; fi
+          pkaction --action-id io.github.squijello.avm.control --verbose | grep -F /usr/lib/avm/control
+          sudo /usr/lib/avm/access allow
+          sudo grep -F /usr/lib/avm/account-view "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          sudo /usr/lib/avm/access revoke
+          sudo test ! -e "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          sudo systemctl start avm.slice
+          python3 -c "import backend; print(backend.rules(''))" | sudo nft -c -f -
+          if test -s previous.nft; then
+            sudo unshare --net bash -euc '
+              nft -f previous.nft
+              nft list table inet avm_guard > before.nft
+              python3 -c "import backend as b; assert not b.guarded(refresh=True)"
+              nft list table inet avm_guard | cmp before.nft -
+              python3 -c "import backend as b; b.guard(True, \"off\", \"off\"); assert b.guarded(); b.guard(False)"
+              echo "Previous guard retained until explicit reapplication verified"
+            '
+          fi
+          sudo unshare --net bash test-network.sh
+          sudo bash test-split-dns.sh
+      - name: Check X11 windows
+        run: |
+          timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
+          GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --login --smoke
+          GDK_SCALE=2 timeout 45 xvfb-run -a -s "-screen 0 2560x1440x24" dbus-run-session -- /usr/bin/avm --smoke
+      - name: Check Settings navigation on Wayland
+        run: |
+          # Exercise the X11 backend with a Wayland session marker.
+          XDG_SESSION_TYPE=wayland GDK_BACKEND=x11 timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
+          # Verify the same navigation at compact and full display heights.
+          for height in 540 800 1440; do
+            (
+              export XDG_RUNTIME_DIR=$(mktemp -d)
+              export WAYLAND_DISPLAY=avm-test GDK_BACKEND=wayland
+              timeout -k 5 110 weston --backend=headless-backend.so --width=1920 --height="$height" --socket=avm-test --idle-time=0 > "$XDG_RUNTIME_DIR/weston.log" 2>&1 &
+              compositor=$!
+              trap 'kill "$compositor" || true; cat "$XDG_RUNTIME_DIR/weston.log"' EXIT
+              for i in {1..50}; do
+                if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+                sleep 0.1
+              done
+              test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+              timeout -k 5 45 dbus-run-session -- /usr/bin/avm --smoke --expect-wayland
+              GTK_THEME=Adwaita:dark timeout -k 5 45 dbus-run-session -- /usr/bin/avm --login --smoke --expect-wayland
+            )
+          done
+      - name: Render dialogs and verify reinstall and removal
+        run: |
+          sudo /usr/lib/avm/access allow
+          timeout 45 xvfb-run -a /usr/bin/python3 -I tests/render_dialogs.py light
+          GTK_THEME=Adwaita:dark timeout 45 xvfb-run -a /usr/bin/python3 -I tests/render_dialogs.py dark
+          sudo apt-get install -y --reinstall ./dist/*.deb
+          sudo test -f "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          test "$(sudo stat -c '%a:%U' /var/lib/avm/.local/share/adguardvpn-cli)" = 700:root
+          test "$(sudo stat -c '%a:%U' /var/lib/avm/.local/share/adguardvpn-cli/adguardvpn-cli.conf)" = 600:root
+          echo 'Existing manager profile permissions verified'
+          sudo apt-get remove -y adguard-vpn-manager
+          sudo test ! -e "/etc/polkit-1/rules.d/49-avm-control-$(id -u).rules"
+          test ! -e /usr/bin/avm
+          test ! -e /usr/lib/avm/control
+          echo "Reinstall preserved access and removal cleared the helper and enrollment"
+      - name: Validate the released metadata with the source parser
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/squijello/adguard-vpn-manager/releases/latest > latest.json
+          /usr/bin/python3 -I - <<'PYTHON'
+          import sys
+          from unittest.mock import patch
+          sys.path.insert(0,'.')
+          import updates
+          with patch.object(updates.subprocess,'run') as request:
+              request.return_value.stdout=open('latest.json','rb').read()
+              print('GitHub latest stable version:',updates.latest())
+          PYTHON
+      - id: package
+        run: |
+          version=$(cat VERSION)
+          echo "archive=adguard-vpn-manager-${version#*~}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ steps.package.outputs.archive }}
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dialog-previews
+          path: previews/
+          if-no-files-found: error
+  fresh-install:
+    needs: build
+    if: github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.build.outputs.archive }}
+      - name: Verify clean installation up to browser sign-in
+        run: |
+          sha256sum -c SHA256SUMS
+          test ! -e /usr/local/bin/adguardvpn-cli
+          test ! -e /opt/adguardvpn_cli
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y ./*.deb
+          # Model stock system directories without trusting the runner's writable tool paths.
+          sudo unshare --mount --propagation private /bin/bash -euo pipefail <<'CHECK'
+          export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          mount -t tmpfs -o mode=755 tmpfs /usr/local
+          mkdir -m755 /usr/local/bin
+          mount -t tmpfs -o mode=755 tmpfs /opt
+          /usr/lib/avm/backend status | python3 -c 'import json,sys; assert json.load(sys.stdin)["mode"]=="install"'
+          response=$(/usr/lib/avm/backend install)
+          python3 -c 'import json,sys; state=json.load(sys.stdin); print(state["mode"]); assert state["mode"]=="login"' <<< "$response"
+          runuser -u runner -- /usr/bin/python3 -I -c 'import sys; sys.path.insert(0,"/usr/lib/avm"); import cli_trust; assert cli_trust.preflight()=="ready"'
+          /usr/local/bin/adguardvpn-cli --version
+          # Disposable runner profile, before sign-in. Do not connect or use credentials.
+          export HOME=/var/lib/avm XDG_DATA_HOME=/var/lib/avm/.local/share
+          cd "$HOME"
+          python3 -I - <<'PROBE'
+          import subprocess as sp, sys, runpy, re
+          sys.path.insert(0,'/usr/lib/avm')
+          avm=runpy.run_path('/usr/lib/avm/backend')
+          def probe(*args):
+              try:
+                  p=sp.run(['/usr/local/bin/adguardvpn-cli',*args],input='',text=True,
+                           stdout=sp.PIPE,stderr=sp.STDOUT,timeout=20,env=avm['ENV'])
+              except sp.TimeoutExpired:
+                  print('PROFILE',*args,'timeout')
+                  return ''
+              result=re.sub(r'\x1b\[[0-9;]*m','',p.stdout)
+              lines=result.splitlines()
+              if args==('config','show'):
+                  lines=[l for l in lines if 'dns' in l.lower() or 'mode' in l.lower() or 'quantum' in l.lower()]
+              print('PROFILE',*args,'exit',p.returncode,' | '.join(lines)[:500])
+              return result
+          probe('config','show')
+          assert avm['quantum_setting']() in ('on','off')
+          for value in ('on','off'):
+              probe('config','set-post-quantum',value)
+              probe('config','show')
+              assert avm['quantum_setting']()==value
+          import json
+          for value in ('on','off'):
+              request=dict(mode='offline',guard=False,lan='on',tailscale='auto',
+                           before=avm['quantum_setting'](),after=value)
+              reply=sp.check_output(['/usr/lib/avm/backend','quantum'],
+                                    input=json.dumps(request),text=True,timeout=90)
+              assert json.loads(reply)==avm['quantum_setting']()==value
+          print('Post-quantum CLI and administrator helper round trips verified')
+          account=sp.run(['/usr/lib/avm/account-view'],capture_output=True,text=True,timeout=60)
+          assert account.returncode==0 and json.loads(account.stdout)=={}
+          assert not avm['ROOT'].joinpath('subscription.json').exists()
+          print('Signed-out account exposes no details')
+          for value in ('94.140.14.14','94.140.14.140','94.140.14.15','1.1.1.1','9.9.9.9',
+                        'https://dns.adguard-dns.com/dns-query','tls://dns.adguard-dns.com',
+                        '2001:db8::53','192.0.2.53'):
+              probe('config','set-dns',value)
+              probe('config','show')
+          probe('config','set-change-system-dns','on')
+          probe('config','show')
+          def site(*args):
+              return probe('site-exclusions',*args)
+          site('mode')
+          for mode,domain in [('general','example.org'),('selective','example.net')]:
+              site('mode',mode)
+              site('mode')
+              site('add',domain)
+              site('add','*.sub.'+domain)
+              site('show')
+          site('mode','general')
+          site('show')
+          print('PROFILE applying unmodified AVM configuration')
+          avm['configure_profile']()
+          probe('config','show')
+          for mode,domain in [('general','example.org'),('selective','example.net')]:
+              site('mode',mode)
+              site('show')
+              site('remove',domain)
+              site('show')
+              site('clear')
+              site('show')
+          site('mode','general')
+          probe('config','set-dns','default')
+          reset=probe('config','show')
+          print('EXTRA default restored', 'DNS upstream: Default' in reset)
+          for mode,other in [('selective','general'),('general','selective')]:
+              site('mode',other)
+              site('add','--for-mode',mode,'example.org','*.example.org')
+              listing=site('show','--for-mode',mode)
+              active=site('show')
+              print('EXTRA isolated',mode,'example.org' in listing and '*.example.org' in listing and 'example.org' not in active)
+              site('remove','--for-mode',mode,'example.org')
+              listing=site('show','--for-mode',mode)
+              print('EXTRA wildcard retained',mode,'*.example.org' in listing and 'example.org' not in listing.splitlines())
+              site('clear','--for-mode',mode)
+              print('EXTRA cleared',mode,'example.org' not in site('show','--for-mode',mode))
+          site('mode','general')
+          import json
+          def editor(payload=None):
+              action='profile-save' if payload else 'profile-read'
+              return json.loads(sp.check_output(['/usr/lib/avm/backend', action],
+                                input=json.dumps(payload),text=True,timeout=90))
+          start=editor()
+          from concurrent.futures import ThreadPoolExecutor
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              view=pool.submit(sp.check_output,['/usr/lib/avm/profile-view'],text=True,timeout=60)
+              assert avm['quantum_setting']() in ('on','off')
+              assert json.loads(view.result())==start
+          print('Concurrent encryption and profile queries verified')
+          assert start==dict(dns='default',system=True,general=[],selective=[],mode='general'),start
+          before=start
+          for dns in ['default','94.140.14.14','94.140.14.140','94.140.14.15','1.1.1.1','9.9.9.9',
+                      'https://d.adguard-dns.com/dns-query/TestA123',
+                      'https://dns.adguard-dns.com/dns-query','tls://dns.adguard-dns.com','2001:db8::53']:
+              after=dict(dns=dns,system=False,general=['*.example.org','example.org'],
+                         selective=['example.net'],mode='selective' if before['mode']=='general' else 'general')
+              assert editor(dict(before=before,after=after))==after
+              avm['configure_profile']()
+              assert editor()==after
+              before=after
+          assert before['mode']=='general' and before['general']
+          for enabled in (True, False, True):
+              assert editor(dict(before=before,after=before,acknowledge=enabled))==before
+              assert avm['routing_status']({}).get('bypass_acknowledged',False) is enabled
+              assert editor()==before
+          assert editor(dict(before=before,after=start))==start
+          assert 'bypass_acknowledged' not in avm['routing_status']({})
+          print('Acknowledgement toggled without modifying the CLI profile and reset on list change')
+          avm['configure_profile']()
+          assert editor()==start
+          print('PROFILE completed verified backend save, reconnect configuration and restore')
+          PROBE
+          apt-get remove -y adguard-vpn-manager
+          test ! -e /usr/bin/avm
+          test -x /usr/local/bin/adguardvpn-cli
+          CHECK
+  release:
+    needs: [build, fresh-install]
+    if: >-
+      github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.7.4'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.build.outputs.archive }}
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: signed
+        with:
+          subject-path: dist/*.deb
+      - name: Test the signature and installer
+        env:
+          BUNDLE: ${{ steps.signed.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" dist/provenance.json
+          bash test-signed.sh
+      - name: Publish the verified package and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          tag="v$version"
+          package="adguard-vpn-manager_${version}_all.deb"
+          test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
+          (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
+          test "$tag" = v1.7.4
+          gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir verified
+          cmp "dist/$package" "verified/$package"
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          cmp dist/provenance.json verified/provenance.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > published.json
+          python3 - <<'PYTHON'
+          from unittest.mock import patch
+          import updates
+          with patch.object(updates.subprocess,'run') as request:
+              request.return_value.stdout=open('published.json','rb').read()
+              target=updates.latest()
+              versions=[line.split('_')[1] for line in open('tests/upgrades.sha256')]
+              assert target==open('VERSION').read().strip()
+              assert all(updates.newer(target,v) for v in versions+['1.1.0~rc5'])
+              print('Stable update offered from',versions,'to',target)
+          PYTHON
   capture:
     runs-on: ubuntu-24.04
     steps:
@@ -24,3 +393,56 @@ jobs:
           name: gtk-review
           path: captures/
       - run: timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
+      - run: GTK_THEME=HighContrast timeout 50 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
+      - name: Check live GTK theme and control state changes
+        run: |
+          xvfb-run -a /usr/bin/python3 -I - <<'PY'
+          import sys
+          sys.path.insert(0,'/usr/lib/avm')
+          import gi
+          gi.require_version('Gtk','3.0')
+          from gi.repository import Gtk,GLib,Gdk
+          import dialogs
+          win=Gtk.Window()
+          box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+          win.add(box)
+          button=Gtk.Button(label='Connect')
+          switch=Gtk.Switch(active=True)
+          for widget in (button,switch):
+              dialogs.accent(widget)
+              box.add(widget)
+          reference=Gtk.Button(label='Connect')
+          reference.get_style_context().add_class('suggested-action')
+          box.add(reference)
+          win.show_all()
+          def wait():
+              loop=GLib.MainLoop()
+              GLib.timeout_add(400,loop.quit)
+              loop.run()
+          def ink(widget):
+              ctx=widget.get_style_context()
+              c=ctx.get_color(ctx.get_state())
+              return bytes(round(x*255) for x in (c.red,c.green,c.blue)).hex()
+          settings=Gtk.Settings.get_default()
+          for theme,night,expected in [('Adwaita',False,'006875'),('Adwaita',True,'42f3ff'),('HighContrast',False,None),('Adwaita',False,'006875')]:
+              settings.set_property('gtk-theme-name',theme)
+              settings.set_property('gtk-application-prefer-dark-theme',night)
+              wait()
+              print('Palette',theme,night,ink(button),ink(switch),ink(reference),flush=True)
+              if expected:
+                  assert ink(button)==ink(switch)==expected
+                  for flag in (Gtk.StateFlags.PRELIGHT,Gtk.StateFlags.ACTIVE,Gtk.StateFlags.FOCUSED):
+                      button.set_state_flags(flag,False)
+                      wait()
+                      assert ink(button)==expected
+                      button.unset_state_flags(flag)
+                  button.set_sensitive(False)
+                  reference.set_sensitive(False)
+                  wait()
+                  assert ink(button)==ink(reference)
+                  button.set_sensitive(True)
+                  reference.set_sensitive(True)
+              else:
+                  assert ink(button)==ink(reference)
+          print('Runtime palette changes and native disabled and high contrast styles passed')
+          PY
