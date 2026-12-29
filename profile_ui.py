@@ -21,7 +21,7 @@ class Editor(Gtk.Dialog):
         self.set_default_size(485, -1)
         self.add_button('Cancel', Gtk.ResponseType.CANCEL).set_tooltip_text('Discard unsaved DNS and website changes.')
         self.save = self.add_button('Save', Gtk.ResponseType.OK)
-        self.save.get_style_context().add_class('suggested-action')
+        dialogs.accent(self.save)
         self.set_default_response(Gtk.ResponseType.CANCEL)
         box = self.get_content_area()
         box.set_border_width(16)
