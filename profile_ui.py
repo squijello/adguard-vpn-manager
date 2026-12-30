@@ -60,7 +60,7 @@ class Editor(Gtk.Dialog):
             child.show()
         dns.add(self.custom)
         self.dns_hint = dialogs.label('')
-        dns.add(Gtk.Separator())
+        dns.add(dialogs.separator())
         dns.add(dialogs.label('While connected', heading=True))
         dns.add(self.dns_hint)
         self.provider.connect('changed', self.provider_changed)

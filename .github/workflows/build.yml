@@ -319,7 +319,7 @@ jobs:
     needs: [build, fresh-install]
     if: >-
       github.event_name == 'push' && github.repository == 'squijello/adguard-vpn-manager' &&
-      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.7.5'
+      github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.7.6'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -352,7 +352,7 @@ jobs:
           package="adguard-vpn-manager_${version}_all.deb"
           test "$(dpkg-deb -f "dist/$package" Version)" = "$version"
           (cd dist && sha256sum -c SHA256SUMS && sha256sum "$package")
-          test "$tag" = v1.7.5
+          test "$tag" = v1.7.6
           gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
             --title "AdGuard VPN Manager $version" --notes-file RELEASE.md "dist/$package" dist/SHA256SUMS dist/provenance.json
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets,isDraft
@@ -372,3 +372,24 @@ jobs:
               assert all(updates.newer(target,v) for v in versions+['1.1.0~rc5'])
               print('Stable update offered from',versions,'to',target)
           PYTHON
+  capture:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          bash build.sh
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y xvfb xauth ./dist/*.deb
+          for theme in light dark; do
+            export GTK_THEME=Adwaita
+            if [[ "$theme" = dark ]]; then export GTK_THEME=Adwaita:dark; fi
+            timeout 45 xvfb-run -a dbus-run-session -- /usr/bin/python3 -I tests/screenshots.py "$theme"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: gtk-review
+          path: captures/
+      - run: GTK_THEME=HighContrast timeout 50 xvfb-run -a dbus-run-session -- /usr/bin/avm --smoke
