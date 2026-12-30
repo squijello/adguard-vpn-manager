@@ -93,7 +93,7 @@ def worker(fn,*args):
 def primary_action(button):
     dialogs.accent(button)
     style=Gtk.CssProvider()
-    style.load_from_data(b'button { border-radius: 24px; font-weight: 600; }')
+    style.load_from_data(b'button { border-radius: 24px; -gtk-outline-radius: 24px; font-weight: 600; }')
     button.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
@@ -156,6 +156,7 @@ class Window(Gtk.ApplicationWindow):
     def __init__(self,app):
         super().__init__(application=app,title='AdGuard VPN Manager')
         # Let the visible stack page determine the window size.
+        dialogs.accent(self)
         self.set_resizable(False)
         self.set_border_width(20)
         self.set_icon_name(APP_ID)

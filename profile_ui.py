@@ -16,6 +16,7 @@ def confirm(parent, title, text, action):
 class Editor(Gtk.Dialog):
     def __init__(self, parent, before):
         super().__init__(title='DNS and website exclusions', transient_for=parent, modal=True)
+        dialogs.accent(self)
         self.before = before
         self.lists = {key: set(before[key]) for key in profile.MODES}
         self.set_default_size(485, -1)
@@ -27,6 +28,7 @@ class Editor(Gtk.Dialog):
         box.set_border_width(16)
         box.set_spacing(10)
         pages = Gtk.Notebook()
+        dialogs.accent(pages)
         box.add(pages)
         def page(title):
             child = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=14)

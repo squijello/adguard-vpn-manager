@@ -4,8 +4,8 @@ from gi.repository import Gtk, Pango
 import updates
 
 
-# Hush Home.java uses selected and accent for the active Day and Night action.
 def accent(control):
+    """Apply the Day/Night palette locally, leaving native chrome and high contrast alone."""
     context = control.get_style_context()
     if isinstance(control, Gtk.Button):
         context.add_class('suggested-action')
@@ -20,7 +20,7 @@ def accent(control):
         found, background = context.lookup_color('theme_bg_color')
         dark = (background.red + background.green + background.blue < 1.5 if found
                 else settings.get_property('gtk-application-prefer-dark-theme'))
-        palette = ('#10383f', '#42f3ff') if dark else ('#b7f4f7', '#006875')
+        palette = ('#020607', '#10383f', '#42f3ff') if dark else ('#f1f6f8', '#b7f4f7', '#006875')
         if 'highcontrast' in theme.lower().replace('-', ''):
             palette = ()
         if palette == current:
@@ -29,7 +29,15 @@ def accent(control):
         if not palette:
             provider.load_from_data(b'')
             return
-        fill, ink = palette
+        surface, fill, ink = palette
+        if isinstance(widget, (Gtk.Window, Gtk.Notebook)):
+            provider.load_from_data(f"""
+                window, dialog, messagedialog, notebook > stack {{
+                    background-image: none;
+                    background-color: {surface};
+                }}
+            """.encode())
+            return
         selector = 'switch:checked' if isinstance(widget, Gtk.Switch) else 'button.suggested-action'
         provider.load_from_data(f"""
             {selector}:not(:disabled):not(:backdrop) {{
@@ -39,6 +47,15 @@ def accent(control):
                 color: {ink};
                 text-shadow: none;
                 outline-color: {ink};
+            }}
+            button.suggested-action:not(:disabled):not(:backdrop) {{
+                border-color: transparent;
+                background-clip: border-box;
+                box-shadow: none;
+            }}
+            button.suggested-action:focus:not(:disabled) {{
+                outline: 2px solid {ink};
+                outline-offset: -4px;
             }}
             {selector}:hover:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.05); }}
             {selector}:active:not(:disabled) {{ background-color: mix({fill}, {ink}, 0.10); }}
@@ -50,7 +67,7 @@ def accent(control):
         """.encode())
 
     control.connect('style-updated', refresh)
-    refresh(control)
+    control.connect('realize', refresh)
 
 
 def hint(widget, text, disabled='Wait for the current operation to finish.'):
@@ -87,6 +104,7 @@ def message(parent, title, detail, *, action=None, warning=False, error=False, d
     kind = Gtk.MessageType.ERROR if error else Gtk.MessageType.WARNING if warning else Gtk.MessageType.INFO
     dialog = Gtk.MessageDialog(transient_for=parent, modal=True, destroy_with_parent=True,
                                text=title, message_type=kind)
+    accent(dialog)
     dialog.format_secondary_text(detail)
     for child in dialog.get_message_area().get_children():
         if isinstance(child, Gtk.Label):
@@ -119,6 +137,7 @@ def message(parent, title, detail, *, action=None, warning=False, error=False, d
 
 def sheet(parent, title):
     dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True, destroy_with_parent=True)
+    accent(dialog)
     dialog.set_default_size(470, -1)
     body = dialog.get_content_area()
     body.set_border_width(20)

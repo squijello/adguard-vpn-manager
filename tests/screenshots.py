@@ -69,7 +69,7 @@ def capture(window,app):
             window.show_page(True)
             wait()
             dialog('permissions',dialogs.permissions(window))
-            dialog('update',dialogs.update(window,'1.7.3',avm.VERSION,
+            dialog('update',dialogs.update(window,'1.7.4',avm.VERSION,
                 avm.updates.format_notes(Path('RELEASE.md').read_text())))
             base=dict(dns='default',system=True,mode='general',general=[],selective=[])
             dialog('dns',Editor(window,dict(base,dns='https://dns.example.org/dns-query',system=False)),0)
