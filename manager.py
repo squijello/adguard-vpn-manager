@@ -212,7 +212,7 @@ class Window(Gtk.ApplicationWindow):
         status=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=5)
         status.add(self.title_label)
         status.add(self.detail)
-        for widget in [self.indicator,status,self.primary,Gtk.Separator()]:
+        for widget in [self.indicator,status,self.primary,dialogs.separator()]:
             self.summary.pack_start(widget,False,False,0)
         self.prefer_guard=prefs.get('guard',True)
         self.kill=Gtk.Switch(active=False,sensitive=False)
@@ -264,7 +264,7 @@ class Window(Gtk.ApplicationWindow):
         self.quantum_label=self.row(box,'Post-quantum encryption',self.quantum)
         self.quantum.get_parent().set_margin_top(control_gap)
         self.quantum.set_tooltip_text('Waiting for the AdGuard encryption setting.')
-        box.add(Gtk.Separator(margin_top=14,margin_bottom=14))
+        box.add(dialogs.separator(margin_top=14,margin_bottom=14))
         box.add(Gtk.Label(label='<b>Kill switch exceptions</b>',use_markup=True,xalign=0,margin_bottom=8))
         self.network=(prefs.get('lan','on'),prefs.get('tailscale','auto'))
         self.lan=Gtk.Switch(active=self.network[0]=='on')
@@ -281,7 +281,7 @@ class Window(Gtk.ApplicationWindow):
         self.row(box,'Tailscale',self.tail)
         self.lan_signal=self.lan.connect('notify::active',self.change_network)
         self.tail_signal=self.tail.connect('changed',self.change_network)
-        box.add(Gtk.Separator(margin_top=12,margin_bottom=6))
+        box.add(dialogs.separator(margin_top=12,margin_bottom=6))
         import profile_ui
         self.profile_button=NavigationRow('DNS and website exclusions','network-workgroup-symbolic')
         dialogs.hint(self.profile_button, 'Choose a DNS provider and decide which websites use the VPN.',
@@ -311,7 +311,7 @@ class Window(Gtk.ApplicationWindow):
         # The normal page change clears account data and cancels pending views.
         self.connect('hide', lambda window: window.show_page(False))
         self.show_page(False)
-        box.add(Gtk.Separator(margin_top=6,margin_bottom=16))
+        box.add(dialogs.separator(margin_top=6,margin_bottom=16))
         footer=Gtk.Box(spacing=12)
         about=Gtk.Label(label=f'Unofficial client\n{VERSION}',xalign=0)
         about.set_opacity(0.85)
@@ -400,7 +400,7 @@ class Window(Gtk.ApplicationWindow):
         self.fields=[]
         for title in ('Status','Kill switch','Duration','Downloaded','Uploaded'):
             if title=='Duration':
-                box.add(Gtk.Separator())
+                box.add(dialogs.separator())
             value=Gtk.Label(xalign=1,wrap=True,max_width_chars=18)
             self.row(box,title,value)
             self.fields.append(value)
@@ -470,7 +470,7 @@ class Window(Gtk.ApplicationWindow):
         self.email_label=self.row(box,'Email',self.reveal)
         self.email_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.email_label.set_max_width_chars(18)
-        box.add(Gtk.Separator())
+        box.add(dialogs.separator())
         self.account_fields={}
         for key,title in [('subscription','Subscription'),('status','Status'),('devices','Simultaneous devices'),('expires','Valid until')]:
             value=Gtk.Label(xalign=1,wrap=True,max_width_chars=19)

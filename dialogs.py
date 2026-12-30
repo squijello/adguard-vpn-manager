@@ -29,6 +29,10 @@ def accent(control):
         if not palette:
             provider.load_from_data(b'')
             return
+        if isinstance(widget, Gtk.Separator):
+            provider.load_from_data(
+                b'separator { background-image: none; background-color: #1b272d; }' if dark else b'')
+            return
         surface, fill, ink = palette
         if isinstance(widget, (Gtk.Window, Gtk.Notebook)):
             provider.load_from_data(f"""
@@ -68,6 +72,12 @@ def accent(control):
 
     control.connect('style-updated', refresh)
     control.connect('realize', refresh)
+
+
+def separator(**kwargs):
+    line = Gtk.Separator(**kwargs)
+    accent(line)
+    return line
 
 
 def hint(widget, text, disabled='Wait for the current operation to finish.'):
@@ -160,7 +170,7 @@ def permissions(parent):
             'and read DNS settings, website lists, your full account email and subscription details.')
     section(body, 'What still requires approval',
             'Saving VPN settings, signing in or out, installing updates and changing permissions.')
-    body.add(Gtk.Separator())
+    body.add(separator())
     body.add(label('After changing access, choose Quit Interface from the tray and reopen AdGuard VPN Manager.'))
     dialog.add_button('Revoke', 1).set_tooltip_text('Require approval again for VPN controls and viewing private settings.')
     dialog.add_button('Allow', 2).set_tooltip_text('Let apps in your active local session control the VPN and read account and website details.')
@@ -183,7 +193,7 @@ def update(parent, installed, target, notes):
     top.add(label('Installed version  ' + installed))
     row.add(top)
     body.add(row)
-    body.add(Gtk.Separator())
+    body.add(separator())
     body.add(label('What’s new', heading=True))
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -206,7 +216,7 @@ def update(parent, installed, target, notes):
         link.set_halign(Gtk.Align.START)
         link.set_tooltip_text('Open the complete release notes in your browser.')
         body.add(link)
-    body.add(Gtk.Separator())
+    body.add(separator())
     body.add(label('AVM downloads the package and a temporary GitHub signature verifier. '
                    'Administrator approval is required. Only the interface restarts.'))
     install = dialog.add_button('Update', Gtk.ResponseType.OK)
